@@ -1,0 +1,162 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "pospi": {
+      "admins": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid"
+        }
+      },
+      "accounts": {
+        ".read": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || root.child('pospi/accounts').child(auth.uid).exists())",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || (auth.uid === $uid && data.exists() && newData.exists() && newData.child('nickname').val() === data.child('nickname').val() && newData.child('initialBalance').val() === data.child('initialBalance').val() && newData.child('lastTrade/at').val() === now && newData.child('lastTrade/qty').isNumber() && newData.child('lastTrade/qty').val() >= 1 && newData.child('lastTrade/qty').val() % 1 === 0 && root.child('pospi/settings/market/status').val() === 'open' && newData.child('lastTrade/price').isNumber() && newData.child('lastTrade/price').val() === root.child('pospi/stocks').child(newData.child('lastTrade/sid').val()).child('price').val() && ((newData.child('lastTrade/type').val() === 'buy' && newData.child('lastTrade/fee').val() === 0 && newData.child('balance').val() === data.child('balance').val() - newData.child('lastTrade/price').val() * newData.child('lastTrade/qty').val() && newData.child('balance').val() >= 0 && newData.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').val() === (data.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').exists() ? data.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').val() : 0) + newData.child('lastTrade/qty').val()) || (newData.child('lastTrade/type').val() === 'sell' && newData.child('lastTrade/fee').val() >= 0 && newData.child('lastTrade/fee').val() >= newData.child('lastTrade/price').val() * newData.child('lastTrade/qty').val() * root.child('pospi/settings/market/sellFeePercent').val() / 100 - 1 && newData.child('balance').val() === data.child('balance').val() + newData.child('lastTrade/price').val() * newData.child('lastTrade/qty').val() - newData.child('lastTrade/fee').val() && data.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').val() >= newData.child('lastTrade/qty').val() && (newData.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').val() === data.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').val() - newData.child('lastTrade/qty').val() || (data.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').val() === newData.child('lastTrade/qty').val() && !newData.child('portfolio/' + newData.child('lastTrade/sid').val() + '/qty').exists()))))))",
+          ".validate": "newData.hasChildren(['nickname', 'balance', 'initialBalance'])",
+          "nickname": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
+          },
+          "balance": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "initialBalance": {
+            ".validate": "newData.isNumber() && newData.val() >= 0"
+          },
+          "portfolio": {
+            "$sid": {
+              "qty": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && (root.child('pospi/admins').child(auth.uid).val() === true || newData.parent().parent().parent().child('lastTrade/sid').val() === $sid || newData.val() === data.val())"
+              },
+              "invested": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && (root.child('pospi/admins').child(auth.uid).val() === true || newData.parent().parent().parent().child('lastTrade/sid').val() === $sid || newData.val() === data.val())"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "lastTrade": {
+            "sid": {
+              ".validate": "newData.isString()"
+            },
+            "type": {
+              ".validate": "newData.val() === 'buy' || newData.val() === 'sell'"
+            },
+            "qty": {
+              ".validate": "newData.isNumber()"
+            },
+            "price": {
+              ".validate": "newData.isNumber()"
+            },
+            "fee": {
+              ".validate": "newData.isNumber()"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "profiles": {
+        ".read": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true"
+        }
+      },
+      "joinRequests": {
+        ".read": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || (auth.uid === $uid && !root.child('pospi/accounts').child(auth.uid).exists() && auth.token.email_verified === true && auth.token.email.toLowerCase().matches(/@gclass[.]ice[.]go[.]kr$/)))",
+          ".validate": "newData.hasChildren(['name', 'studentId', 'email', 'at'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
+          },
+          "studentId": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
+          },
+          "email": {
+            ".validate": "newData.val() === auth.token.email"
+          },
+          "at": {
+            ".validate": "newData.val() === now"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "nicknameRequests": {
+        ".read": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || (auth.uid === $uid && root.child('pospi/accounts').child(auth.uid).exists()))",
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 12"
+        }
+      },
+      "transactions": {
+        ".read": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+          "$id": {
+            ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.child('at').val() === now && newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('at').val() === now"
+          }
+        }
+      },
+      "stocks": {
+        ".read": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || root.child('pospi/accounts').child(auth.uid).exists())",
+        ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+        "$sid": {
+          ".validate": "newData.hasChildren(['name', 'price', 'openPrice'])",
+          "price": {
+            ".write": "auth != null && root.child('pospi/accounts').child(auth.uid).exists() && data.exists() && newData.isNumber() && newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('at').val() === now && newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('sid').val() === $sid && ((newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('type').val() === 'buy' && newData.val() >= data.val() && newData.val() <= data.val() * 1.3 + 1 && (newData.val() <= data.val() * 1.01 || (newData.val() / data.val() - 1.01) * (newData.val() / data.val() - 1.01) <= newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('qty').val() * root.child('pospi/settings/market/tradeImpact').val() / 100 * root.child('pospi/settings/market/tradeImpact').val() / 100 * 1.02)) || (newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('type').val() === 'sell' && newData.val() <= data.val() && newData.val() >= data.val() * 0.7 - 1 && (newData.val() + 1 >= data.val() * 0.99 || (0.99 - (newData.val() + 1) / data.val()) * (0.99 - (newData.val() + 1) / data.val()) <= newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('qty').val() * root.child('pospi/settings/market/tradeImpact').val() / 100 * root.child('pospi/settings/market/tradeImpact').val() / 100 * 1.02)))",
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() % 1 === 0"
+          }
+        }
+      },
+      "history": {
+        ".read": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || root.child('pospi/accounts').child(auth.uid).exists())",
+        ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+        "$sid": {
+          "$id": {
+            ".write": "auth != null && !data.exists() && newData.child('t').val() === now && newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('at').val() === now && newData.parent().parent().parent().child('accounts').child(auth.uid).child('lastTrade').child('sid').val() === $sid && newData.child('p').val() === newData.parent().parent().parent().child('stocks').child($sid).child('price').val()",
+            ".validate": "newData.child('p').isNumber() && newData.child('t').isNumber()"
+          }
+        }
+      },
+      "news": {
+        ".read": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || root.child('pospi/accounts').child(auth.uid).exists())",
+        ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true"
+      },
+      "settings": {
+        ".read": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || root.child('pospi/accounts').child(auth.uid).exists())",
+        ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true"
+      },
+      "ceo": {
+        ".read": "auth != null && (root.child('pospi/admins').child(auth.uid).val() === true || root.child('pospi/accounts').child(auth.uid).exists())",
+        "assignments": {
+          ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true"
+        },
+        "decisions": {
+          ".write": "auth != null && root.child('pospi/admins').child(auth.uid).val() === true",
+          "$sid": {
+            ".write": "auth != null && newData.exists() && root.child('pospi/settings/ceo/enabled').val() === true && root.child('pospi/ceo/assignments').child($sid).val() === auth.uid && newData.child('uid').val() === auth.uid",
+            ".validate": "newData.child('cardId').isString()"
+          }
+        }
+      },
+      "$other": {
+        ".validate": false
+      }
+    }
+  }
+}

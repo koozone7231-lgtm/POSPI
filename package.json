@@ -1,0 +1,15 @@
+{
+  "name": "pospi",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node tests/serve.mjs",
+    "test": "firebase emulators:exec --only database --project demo-pospi \"node --test tests/rules.test.mjs\"",
+    "deploy:rules": "firebase deploy --only database"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.0",
+    "firebase": "^12.6.0"
+  }
+}

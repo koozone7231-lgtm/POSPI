@@ -1,0 +1,7 @@
+node_modules/
+.env*
+*.log
+.firebase/
+service-account*.json
+roster*
+.DS_Store
