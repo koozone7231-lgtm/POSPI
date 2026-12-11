@@ -9,10 +9,10 @@ const { backend } = await import(isDemo ? './demo-backend.js' : './firebase-back
 
 const emptyData = () => ({
   stocks: {}, history: {}, accounts: {}, profiles: {}, joinRequests: {}, nicknameRequests: {}, transactions: {}, news: {},
-  settings: structuredClone(DEFAULT_SETTINGS), ticks: {}, ticksLoaded: false, board: {}, results: {}, votes: {}, votesLoaded: false,
+  settings: structuredClone(DEFAULT_SETTINGS), blockedUsers: {}, ticks: {}, ticksLoaded: false, board: {}, results: {}, votes: {}, votesLoaded: false,
   myNicknameRequest: null, settingsLoaded: false, stocksLoaded: false,
 });
-const freshSession = () => ({ admin: undefined, account: undefined, request: undefined, tab: 'market', category: 'ALL', card: null, dismissed: null });
+const freshSession = () => ({ blocked: undefined, admin: undefined, account: undefined, request: undefined, tab: 'market', category: 'ALL', card: null, dismissed: null });
 
 export const state = { user: null, online: true, ...freshSession(), ...emptyData() };
 export { backend };
@@ -76,6 +76,7 @@ function startData() {
   on(`nicknameRequests/${uid}`, (v) => { state.myNicknameRequest = v; });
   if (state.admin) {
     on('ceo/votes', (v) => { state.votes = v || {}; state.votesLoaded = true; });
+    on('blocked', (v) => { state.blockedUsers = v || {}; });
     on('joinRequests', (v) => { state.joinRequests = v || {}; });
     on('profiles', (v) => { state.profiles = v || {}; });
     on('nicknameRequests', (v) => { state.nicknameRequests = v || {}; });
@@ -103,6 +104,7 @@ backend.onAuth((user) => {
       const apply = (v) => { state[key] = map(v); refresh(); };
       subs.push(backend.on(path, apply, { onError: () => apply(null) }));
     };
+    on(`blocked/${user.uid}`, 'blocked', (v) => !!v);
     on(`admins/${user.uid}`, 'admin', (v) => v === true);
     on(`accounts/${user.uid}`, 'account');
     on(`joinRequests/${user.uid}`, 'request');
@@ -119,7 +121,8 @@ export function refresh() {
 
 function currentScreen() {
   if (!state.user) return 'login';
-  if ([state.admin, state.account, state.request].includes(undefined)) return 'loading';
+  if (state.blocked) return 'blocked';
+  if ([state.admin, state.account, state.request, state.blocked].includes(undefined)) return 'loading';
   if (state.admin || state.account) return 'main';
   return state.request ? 'waiting' : 'join';
 }
@@ -131,7 +134,10 @@ function draw() {
     if (next === 'main') refreshMain();
     return;
   }
+  // 차단이 풀리면 끊긴 구독을 모두 새로 맺는다.
+  if (screen === 'blocked' && next !== 'login') { location.reload(); return; }
   if (screen === 'main') stopData();
+  if (next === 'blocked') $$('dialog').forEach((d) => d.close());
   screen = next;
   if (next === 'main') {
     if (!state.account) state.tab = 'admin';
@@ -177,6 +183,7 @@ const SCREENS = {
   waiting: () => gate(`<h2>승인을 기다리고 있습니다</h2>
     <p>${esc(state.request.studentId)} ${esc(state.request.name)} 학생의 신청이 접수됐습니다. 선생님이 승인하면 이 화면이 자동으로 바뀝니다.</p>
     <button class="btn wide" data-act="cancel-join">신청 내용 고치기</button>${signedIn()}`),
+  blocked: () => gate(`<h2>이용이 제한된 계정입니다</h2><p>선생님이 이 계정의 이용을 막았습니다. 궁금한 점은 선생님께 문의하세요.</p>${signedIn()}`),
   main: () => `<header class="top"><div class="bar">
       <button class="brand" data-tab="${state.account ? 'market' : 'admin'}" aria-label="POSPI103 첫 화면">${mark}<span>POSPI103</span></button>
       <nav id="nav" aria-label="주 메뉴"></nav>

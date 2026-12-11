@@ -35,7 +35,8 @@ const FRAMES = {
   students: () => `<section class="panel"><div class="head"><h2>가입 신청</h2><form data-form="approve-all" class="inline">
       <label>시작 투자금 <input id="grant" type="number" min="0" step="1" value="${DEFAULT_BALANCE}"></label><button class="btn small">모두 승인</button></form></div><div data-slot="joins"></div></section>
     <section class="panel" data-slot="nicks" hidden></section>
-    <section class="panel"><div class="head"><h2>학생 계정</h2><span class="muted" data-slot="count"></span></div><div data-slot="users"></div></section>`,
+    <section class="panel"><div class="head"><h2>학생 계정</h2><span class="muted" data-slot="count"></span></div><div data-slot="users"></div></section>
+    <section class="panel" data-slot="blocked" hidden></section>`,
   stocks: () => `<section class="panel"><div class="head"><h2>상장 종목</h2><div class="inline"><button class="btn small" data-admin="samples">예시 9종 추가</button><button class="btn small" data-admin="boost">전 종목 30% 올리기</button><button class="btn small" data-admin="reset-prices">시작가로 되돌리기</button></div></div><div data-slot="stocks"></div></section>
     <section class="panel"><h2>새 종목 상장</h2><form data-form="add-stock">${stockFields()}<div class="actions"><button class="btn primary">상장하기</button></div></form></section>
     <section class="panel"><h2>카테고리</h2><div data-slot="cats" class="tags"></div><form data-form="add-cat" class="inline"><input name="name" required maxlength="12" placeholder="새 카테고리" aria-label="새 카테고리"><button class="btn small">추가</button></form></section>`,
@@ -66,7 +67,7 @@ const uidButton = (action, uid, label, cls = '') => `<button class="btn small ${
 const SLOTS = {
   students() {
     const joins = Object.entries(state.joinRequests).sort((a, b) => a[1].at - b[1].at);
-    slot('joins', joins.map(([uid, j]) => `<div class="row"><div><b>${esc(j.studentId)} ${esc(j.name)}</b><p class="muted">${esc(j.email)}, ${time(j.at, true)}</p></div><div class="inline">${uidButton('reject', uid, '거절')}${uidButton('approve', uid, '승인', 'primary')}</div></div>`).join('')
+    slot('joins', joins.map(([uid, j]) => `<div class="row"><div><b>${esc(j.studentId)} ${esc(j.name)}</b><p class="muted">${esc(j.email)}, ${time(j.at, true)}</p></div><div class="inline">${uidButton('block', uid, '차단', 'quiet-danger')}${uidButton('reject', uid, '거절')}${uidButton('approve', uid, '승인', 'primary')}</div></div>`).join('')
       || '<p class="muted">대기 중인 신청이 없습니다.</p>');
     $('[data-form="approve-all"] button').disabled = !joins.length;
 
@@ -74,11 +75,15 @@ const SLOTS = {
     $('[data-slot="nicks"]').hidden = !nicks.length;
     slot('nicks', `<h2>닉네임 변경 신청</h2><div>${nicks.map(([uid, n]) => `<div class="row"><div><b>${esc(n)}</b><p class="muted">${esc(personName(uid))} 학생, 지금은 ${esc(state.accounts[uid]?.nickname)}</p></div><div class="inline">${uidButton('nick-no', uid, '거절')}${uidButton('nick-ok', uid, '승인', 'primary')}</div></div>`).join('')}</div>`);
 
+    const blocked = Object.entries(state.blockedUsers);
+    $('[data-slot="blocked"]').hidden = !blocked.length;
+    slot('blocked', `<h2>차단한 계정</h2><div>${blocked.map(([uid, x]) => `<div class="row"><div><b>${esc(x.studentId)} ${esc(x.name)}</b><p class="muted">${time(x.at, true)}에 차단</p></div>${uidButton('unblock', uid, '차단 해제')}</div>`).join('')}</div>`);
+
     const uids = sortedUids();
     slot('count', `${uids.length}명`);
     slot('users', uids.length ? `<div class="table flat"><table><thead><tr><th>학번</th><th>이름</th><th>닉네임</th><th class="r">현금</th><th class="r">주식</th><th class="r">관리</th></tr></thead><tbody>${uids.map((uid) => {
       const a = state.accounts[uid];
-      return `<tr><td>${esc(idOf(uid))}</td><td><b>${esc(personName(uid))}</b></td><td>${esc(a.nickname)}</td><td class="r">${won(a.balance)}</td><td class="r">${won(assetsOf(a, state.stocks).stockValue)}</td><td class="r"><span class="inline end">${uidButton('nick', uid, '닉네임')}${uidButton('cash', uid, '잔액')}${uidButton('shares', uid, '주식')}${uidButton('remove', uid, '삭제', 'quiet-danger')}</span></td></tr>`;
+      return `<tr><td>${esc(idOf(uid))}</td><td><b>${esc(personName(uid))}</b></td><td>${esc(a.nickname)}</td><td class="r">${won(a.balance)}</td><td class="r">${won(assetsOf(a, state.stocks).stockValue)}</td><td class="r"><span class="inline end">${uidButton('nick', uid, '닉네임')}${uidButton('cash', uid, '잔액')}${uidButton('shares', uid, '주식')}${state.blockedUsers[uid] || uid === state.user.uid ? '' : uidButton('block', uid, '차단', 'quiet-danger')}${uidButton('remove', uid, '삭제', 'quiet-danger')}</span></td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="muted">가입한 학생이 없습니다. 학생이 Google 계정으로 로그인해 신청하면 위에 나타납니다.</p>');
   },
 
@@ -173,6 +178,14 @@ const DO = {
       <div class="scroll">${Object.values(state.stocks).map((s) => `<label class="row"><span><b>${esc(s.name)}</b><small>${won(s.price)}</small></span><input name="s:${esc(s.id)}" type="number" min="0" step="1" value="${port[s.id]?.qty || 0}"></label>`).join('') || '<p class="muted">상장된 종목이 없습니다.</p>'}</div>
       <div class="actions"><button type="button" class="btn" data-close>취소</button><button class="btn primary">저장</button></div></form>`, { className: 'small' });
   },
+  async block(b) {
+    const { uid } = b.dataset;
+    const who = state.profiles[uid] || state.joinRequests[uid];
+    if (!who) return;
+    if (!await ask({ title: `${who.name} 학생을 차단할까요?`, message: '이 계정으로는 앱을 볼 수도, 거래하거나 다시 가입을 신청할 수도 없습니다. 자산은 남아 있고, 나중에 해제할 수 있습니다.', ok: '차단', danger: true })) return;
+    await run({ ...leaveBoards(uid), [`joinRequests/${uid}`]: null, [`blocked/${uid}`]: { name: who.name, studentId: who.studentId, at: backend.ts } }, `${who.name} 학생을 차단했습니다.`);
+  },
+  unblock: (b) => run({ [`blocked/${b.dataset.uid}`]: null }, '차단을 해제했습니다.'),
   async remove(b) {
     const { uid } = b.dataset;
     if (!await ask({ title: `${personName(uid)} 학생 계정을 삭제할까요?`, message: '자산과 거래 내역이 모두 지워지며 되돌릴 수 없습니다.', ok: '삭제', danger: true })) return;

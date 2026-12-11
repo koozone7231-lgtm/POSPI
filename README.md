@@ -37,6 +37,7 @@ npm run dev
 | `admins` | 관리자 UID | 본인 | 콘솔에서만 |
 | `accounts` | 닉네임, 잔액, 보유 주식 | 가입자 | 관리자, 본인의 유효한 거래 |
 | `profiles` | 이름, 학번, 이메일 | 본인, 관리자 | 관리자 |
+| `blocked` | 차단한 계정 | 본인, 관리자 | 관리자 |
 | `joinRequests`, `nicknameRequests` | 승인 대기 신청 | 본인, 관리자 | 본인, 관리자 |
 | `transactions` | 거래 내역 | 본인, 관리자 | 거래와 함께만 추가 |
 | `stocks`, `history`, `ticks` | 종목, 주가 기록 | 가입자 | 관리자, 거래에 따른 변동 |

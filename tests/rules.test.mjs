@@ -182,3 +182,23 @@ test('실시간 변동으로 주가를 조작할 수 없다', async () => {
   await assertSucceeds(send(good));
   await assertSucceeds(send({ 'ticks/ST_001': null }, 'teacher'));
 });
+
+test('차단된 계정은 읽기, 거래, 투표, 가입 신청을 할 수 없다', async () => {
+  const entry = { name: '가', studentId: '1', at: ts };
+  await assertFails(set(ref(dbOf('s2'), 'pospi/blocked/s1'), entry));
+  await assertFails(set(ref(dbOf('teacher'), 'pospi/blocked/teacher'), entry));
+  await assertSucceeds(set(ref(dbOf('teacher'), 'pospi/blocked/s1'), entry));
+  await assertSucceeds(set(ref(dbOf('teacher'), 'pospi/blocked/new'), entry));
+  await assertFails(get(ref(dbOf('s1'), 'pospi/stocks')));
+  await assertFails(get(ref(dbOf('s1'), 'pospi/accounts/s1')));
+  await assertFails(send(trade('buy', 1)));
+  await assertFails(send(tickOf('ST_001', 0)));
+  await adminSet('settings/ceo/enabled', true);
+  await assertFails(vote('s1'));
+  await assertFails(set(ref(dbOf('new', school), 'pospi/joinRequests/new'), { name: '나', studentId: '2', email: school.email, at: ts }));
+  await assertFails(set(ref(dbOf('s1'), 'pospi/blocked/s1'), null));
+  await assertSucceeds(get(ref(dbOf('s1'), 'pospi/blocked/s1')));
+  await assertFails(get(ref(dbOf('s2'), 'pospi/blocked')));
+  await assertSucceeds(set(ref(dbOf('teacher'), 'pospi/blocked/s1'), null));
+  await assertSucceeds(send(trade('buy', 1)));
+});
