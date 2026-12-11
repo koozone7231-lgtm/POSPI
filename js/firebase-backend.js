@@ -5,7 +5,7 @@ import {
   connectAuthEmulator, setPersistence, browserLocalPersistence, browserSessionPersistence,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {
-  getDatabase, connectDatabaseEmulator, ref, onValue, query, limitToLast, orderByKey, update, push, serverTimestamp,
+  getDatabase, connectDatabaseEmulator, ref, onValue, query, limitToLast, orderByKey, orderByChild, update, push, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-database.js';
 import { firebaseConfig, ALLOWED_DOMAIN, ROOT } from './config.js';
 
@@ -44,8 +44,8 @@ export const backend = {
   signOut: () => signOut(auth),
 
   /** 실시간 구독. 해제 함수를 돌려준다. */
-  on(path, cb, { limit, onError } = {}) {
-    const target = limit ? query(at(path), orderByKey(), limitToLast(limit)) : at(path);
+  on(path, cb, { limit, orderBy, onError } = {}) {
+    const target = limit ? query(at(path), orderBy ? orderByChild(orderBy) : orderByKey(), limitToLast(limit)) : at(path);
     return onValue(target, (s) => cb(s.val()), (e) => {
       console.warn(`[구독 중단] ${path}:`, e.code || e.message);
       onError?.(e);

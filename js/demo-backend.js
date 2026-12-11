@@ -72,7 +72,7 @@ const read = (p) => parts(p).reduce((n, k) => n?.[k], tree) ?? null;
 const subs = new Set();
 const emit = (s) => {
   let v = structuredClone(read(s.path));
-  if (v && s.limit) v = Object.fromEntries(Object.entries(v).slice(-s.limit));
+  if (v && s.limit) v = Object.fromEntries((s.orderBy ? Object.entries(v).sort((a, b) => a[1][s.orderBy] - b[1][s.orderBy]) : Object.entries(v)).slice(-s.limit));
   const json = JSON.stringify(v);
   if (json !== s.last) { s.last = json; s.cb(v); }
 };
@@ -91,8 +91,8 @@ export const backend = {
     authCb({ student: { uid: 'demo-student', email: 'demo@gclass.ice.go.kr', name: '김데모' }, teacher: { uid: 'demo-teacher', email: 'teacher@gclass.ice.go.kr', name: '데모 선생님' }, guest: { uid: `guest${Date.now()}`, email: 'new@gclass.ice.go.kr', name: '새 학생' } }[as]);
   },
   async signOut() { authCb(null); },
-  on(path, cb, { limit } = {}) {
-    const s = { path, cb, limit };
+  on(path, cb, { limit, orderBy } = {}) {
+    const s = { path, cb, limit, orderBy };
     subs.add(s);
     queueMicrotask(() => subs.has(s) && emit(s));
     return () => subs.delete(s);

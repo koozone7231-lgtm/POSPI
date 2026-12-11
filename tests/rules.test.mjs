@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { ref, get, set, update, serverTimestamp } from 'firebase/database';
 import { dayOf, dayKey } from '../js/company.js';
-import { priceAfterTick, tradeChanges, SAMPLE_STOCKS, DEFAULT_SETTINGS } from '../js/market.js';
+import { execute, maxBuy, priceAfterTick, tradeChanges, SAMPLE_STOCKS, DEFAULT_SETTINGS } from '../js/market.js';
 
 let env;
 const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9100').split(':');
@@ -144,9 +144,10 @@ test('임원진과 자본금은 관리자만 바꾼다', async () => {
   await assertSucceeds(set(ref(dbOf('teacher'), 'pospi/ceo/board/ST_002/s1'), true));
 });
 
+const minuteNow = () => Math.floor(Date.now() / 60000) % 60;
 const tickOf = (sid, last, extra = {}) => {
   const price = priceAfterTick({ ...SAMPLE_STOCKS[sid], ...extra }, last);
-  return { [`ticks/${sid}`]: ts, [`stocks/${sid}/price`]: price, [`history/${sid}/${newKey()}`]: { p: price, t: ts } };
+  return { [`ticks/${sid}`]: ts, [`stocks/${sid}/price`]: price, [`history/${sid}/m${minuteNow()}`]: { p: price, t: ts, m: minuteNow() } };
 };
 test('접속한 가입자는 누구나 정해진 만큼만 주가를 움직인다', async () => {
   await assertSucceeds(send({ ...tickOf('ST_001', 0), ...tickOf('ST_002', 0) }));
@@ -201,4 +202,95 @@ test('차단된 계정은 읽기, 거래, 투표, 가입 신청을 할 수 없�
   await assertFails(get(ref(dbOf('s2'), 'pospi/blocked')));
   await assertSucceeds(set(ref(dbOf('teacher'), 'pospi/blocked/s1'), null));
   await assertSucceeds(send(trade('buy', 1)));
+});
+
+// 점검에서 실제로 통했던 공격들
+const without = (changes, re) => Object.fromEntries(Object.entries(changes).filter(([k]) => !re.test(k)));
+const keyOf = (changes, prefix) => Object.keys(changes).find((k) => k.startsWith(prefix));
+const readAll = async () => { let v; await env.withSecurityRulesDisabled(async (c) => { v = (await get(ref(c.database(), 'pospi'))).val(); }); return v; };
+
+test('주가를 움직이지 않거나 다르게 움직이는 거래는 거부된다', async () => {
+  for (const [type, sid] of [['buy', 'ST_001'], ['sell', 'ST_002']]) {
+    await adminSet('accounts/s1', s1);
+    const t = trade(type, 5, { sid });
+    const price = t[`stocks/${sid}/price`];
+    await assertFails(send(without(t, /^(stocks|history)/)));
+    await assertFails(send({ ...t, [`stocks/${sid}/price`]: price + 1 }));
+    await assertFails(send({ ...t, [`stocks/${sid}/price`]: price - 1 }));
+    await assertFails(send({ ...t, 'accounts/s1/lastTrade': { ...t['accounts/s1/lastTrade'], step: 0 } }));
+    await assertFails(send({ ...t, [`accounts/s1/balance`]: t['accounts/s1/balance'] + 1 }));
+    await assertSucceeds(send(t));
+  }
+});
+test('평균 매수가를 속일 수 없다', async () => {
+  await assertFails(send({ ...trade('buy', 1), 'accounts/s1/portfolio/ST_001': { qty: 1, invested: 0 } }));
+  await assertFails(send({ ...trade('sell', 4, { sid: 'ST_002' }), 'accounts/s1/portfolio/ST_002': { qty: 6, invested: 0 } }));
+});
+test('거래 내역을 빼거나 거짓으로 남기거나 덧붙일 수 없다', async () => {
+  const t = trade('buy', 2);
+  const k = keyOf(t, 'transactions');
+  await assertFails(send(without(t, /^transactions/)));
+  await assertFails(send({ ...t, [k]: { ...t[k], type: 'sell' } }));
+  await assertFails(send({ ...t, [k]: { ...t[k], total: 9e9 } }));
+  await assertFails(send({ ...t, [k]: { ...t[k], price: 1 } }));
+  await assertFails(send({ ...t, [k]: { ...t[k], name: '다른 회사' } }));
+  await assertFails(send({ ...t, [k]: { ...t[k], junk: 'x'.repeat(1000) } }));
+  await assertFails(send({ ...t, 'transactions/s1/extra': t[k] }));
+  await assertSucceeds(send(t));
+});
+test('그래프에 가짜 점을 넣을 수 없다', async () => {
+  const t = trade('buy', 1);
+  const point = t[keyOf(t, 'history')];
+  await assertFails(send({ ...t, 'history/ST_001/zzz1': point }));
+  await assertFails(send({ ...t, [`history/ST_001/m${minuteNow()}`]: { ...point, m: minuteNow() } }));
+  await assertFails(send({ ...t, [keyOf(t, 'history')]: { ...point, p: 1 } }));
+  await assertFails(send({ ...t, [keyOf(t, 'history')]: { ...point, junk: 1 } }));
+  await assertSucceeds(send(t));
+  const last = Date.now() - 20000;
+  await adminSet('ticks/ST_002', last);
+  const tick = tickOf('ST_002', last);
+  const p = tick['stocks/ST_002/price'];
+  const other = (minuteNow() + 30) % 60;
+  await assertFails(send({ ...tick, 'history/ST_002/zzz1': { p, t: ts } }));
+  await assertFails(send({ ...tick, [`history/ST_002/m${other}`]: { p, t: ts, m: other } }));
+  await assertSucceeds(send(tick));
+});
+test('투표에 큰 데이터나 다른 항목을 넣을 수 없다', async () => {
+  await adminSet('settings/ceo/enabled', true);
+  const path = `pospi/ceo/votes/${key}/ST_001/s1`;
+  await assertFails(set(ref(dbOf('s1'), path), { cardId: 'X'.repeat(2000), day, at: ts }));
+  await assertFails(set(ref(dbOf('s1'), path), { cardId: 'AD', day, at: ts, junk: 'x' }));
+  await assertSucceeds(vote('s1'));
+});
+test('바닥 가격 근처에서도 계산과 규칙이 맞는다', async () => {
+  const acc = { ...s1, portfolio: { ST_001: { qty: 900, invested: 4500000 } } };
+  const { openPrice } = SAMPLE_STOCKS.ST_001;
+  for (const [price, qty] of [[openPrice * 0.2, 5], [openPrice * 0.2 + 3, 7], [openPrice * 0.2 - 40, 900], [openPrice, 900], [openPrice * 3, 33]]) {
+    const stock = { ...SAMPLE_STOCKS.ST_001, price: Math.floor(price) };
+    await adminSet('accounts/s1', acc);
+    await adminSet('stocks/ST_001', stock);
+    await assertSucceeds(send(tradeChanges({ uid: 's1', account: acc, type: 'sell', qty, market: DEFAULT_SETTINGS.market, ts, newKey, stock: { id: 'ST_001', ...stock } })));
+  }
+});
+test('무작위 거래 120번이 모두 규칙을 통과하고, 거래만으로는 돈이 늘지 않는다', async () => {
+  let seed = 7;
+  const rnd = (m) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * m); };
+  const start = { nickname: '학생1', balance: 1000000, initialBalance: 1000000 };
+  await adminSet('accounts/s1', start);
+  const { market } = DEFAULT_SETTINGS;
+  for (let i = 0; i < 120; i += 1) {
+    const all = await readAll();
+    const stock = { id: 'ST_001', ...all.stocks.ST_001 };
+    const account = all.accounts.s1;
+    const have = account.portfolio?.ST_001?.qty || 0;
+    const sell = have > 0 && rnd(2) === 0;
+    const most = sell ? have : maxBuy(stock, account.balance, market);
+    if (!most) continue;
+    const qty = 1 + rnd(most);
+    await assertSucceeds(send(tradeChanges({ uid: 's1', account, type: sell ? 'sell' : 'buy', qty, market, ts, newKey, stock })));
+  }
+  const all = await readAll();
+  const have = all.accounts.s1.portfolio?.ST_001?.qty || 0;
+  const cash = all.accounts.s1.balance + (have ? execute({ ...all.stocks.ST_001 }, 'sell', have, market).gross : 0);
+  if (cash > 1000000) throw new Error(`거래만으로 ${cash}원이 됐다`);
 });

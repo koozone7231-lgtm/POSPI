@@ -1,7 +1,7 @@
 // 거래·주가 계산 (순수 함수). 공식의 허용 범위는 database.rules.json 에서도 서버가 다시 검사한다.
 
 export const DEFAULT_SETTINGS = {
-  market: { status: 'open', sellFeePercent: 0, tradeImpact: 0.4, live: true },
+  market: { status: 'open', sellFeePercent: 0.5, perShare: 0.05, live: true },
   ceo: { enabled: false },
   categories: ['IT/기술', '환경/에너지', '교육/문화', '기타'],
 };
@@ -37,19 +37,40 @@ export function priceAfterTick(stock, last) {
   return Math.round(stock.price * (1 + (random - 398 + ((stock.ceo?.total ?? 50) - 50) * 1.6) / 100000));
 }
 
-/** 거래 뒤의 새 주가. 1% + √수량 × 영향도, 최대 30%. 시작가의 20% 아래로는 내려가지 않는다. */
-export function priceAfterTrade(stock, type, qty, impactPercent) {
-  const rate = Math.min(0.01 + Math.sqrt(qty) * (impactPercent / 100), 0.3);
-  if (type === 'buy') return Math.floor(stock.price * (1 + rate));
-  const floor = Math.min(stock.price, Math.max(Math.floor(stock.openPrice * 0.2), 100));
-  return Math.max(Math.floor(stock.price * (1 - rate)), floor);
+/** 1주를 거래할 때마다 주가가 움직이는 금액(원) */
+export const stepOf = (stock, market) => Math.max(1, Math.round((stock.openPrice * market.perShare) / 100));
+
+/**
+ * 체결 계산. 1주마다 주가가 step 원씩 움직이고, 움직인 값으로 1주씩 체결한 합계가 거래 금액이다.
+ * 나눠서 거래하든 한 번에 거래하든 금액이 같아서, 사고팔기를 반복해도 돈이 늘지 않는다.
+ * 매도로는 시작가의 20% 아래로 내려가지 않는다. database.rules.json 의 accounts 규칙이 같은 식으로 검사한다.
+ */
+export function execute(stock, type, qty, market) {
+  const step = stepOf(stock, market);
+  const base = stock.price * qty;
+  const slip = (step * qty * (qty + 1)) / 2;
+  if (type === 'buy') return { step, price: stock.price + step * qty, gross: base + slip };
+  const low = stock.openPrice * 0.2;
+  if (stock.price <= low) return { step, price: stock.price, gross: base };
+  if (stock.price - step * qty >= low) return { step, price: stock.price - step * qty, gross: base - slip };
+  const price = Math.max(1, Math.floor(low));
+  return { step, price, gross: price * qty };
+}
+
+/** 현금으로 살 수 있는 최대 수량 */
+export function maxBuy(stock, balance, market) {
+  const step = stepOf(stock, market);
+  const b = stock.price + step / 2;
+  let n = Math.max(0, Math.floor((Math.sqrt(b * b + 2 * step * balance) - b) / step) + 1);
+  while (n > 0 && execute(stock, 'buy', n, market).gross > balance) n -= 1;
+  return n;
 }
 
 /** 주문 내역 계산. 진행할 수 없으면 error 에 이유가 담긴다. */
 export function quote({ stock, account, type, qty, market }) {
   const holding = account.portfolio?.[stock.id] || { qty: 0, invested: 0 };
-  const gross = stock.price * qty;
-  const fee = type === 'sell' ? Math.floor(gross * ((market.sellFeePercent || 0) / 100)) : 0;
+  const { gross, price, step } = execute(stock, type, qty, market);
+  const fee = type === 'sell' ? Math.ceil((gross * (market.sellFeePercent || 0)) / 100) : 0;
   const cost = type === 'sell' && holding.qty ? Math.round((holding.invested / holding.qty) * Math.min(qty, holding.qty)) : 0;
   const net = type === 'buy' ? gross : gross - fee;
   let error = '';
@@ -57,24 +78,25 @@ export function quote({ stock, account, type, qty, market }) {
   else if (!Number.isInteger(qty) || qty < 1) error = '수량을 1주 이상 입력하세요.';
   else if (type === 'buy' && gross > account.balance) error = '잔액이 부족합니다.';
   else if (type === 'sell' && qty > holding.qty) error = '보유 수량이 부족합니다.';
-  return { holding, gross, fee, net, cost, profit: net - cost, profitRate: cost ? ((net - cost) / cost) * 100 : 0, error };
+  return { holding, gross, price, step, unit: gross / qty, fee, net, cost, profit: net - cost, profitRate: cost ? ((net - cost) / cost) * 100 : 0, error };
 }
 
 /** 거래 한 건을 이루는 모든 변경. 한 번의 update 로 보내야 규칙을 통과한다. */
 export function tradeChanges({ uid, stock, account, type, qty, market, ts, newKey }) {
   const q = quote({ stock, account, type, qty, market });
-  const price = priceAfterTrade(stock, type, qty, market.tradeImpact);
+  const { price, step, gross } = q;
+  const tx = newKey('transactions');
   const left = type === 'buy' ? q.holding.qty + qty : q.holding.qty - qty;
   const invested = type === 'buy' ? q.holding.invested + q.gross : Math.max(0, q.holding.invested - q.cost);
   return {
     [`accounts/${uid}/balance`]: account.balance + (type === 'buy' ? -q.net : q.net),
     [`accounts/${uid}/portfolio/${stock.id}`]: left > 0 ? { qty: left, invested } : null,
-    [`accounts/${uid}/lastTrade`]: { sid: stock.id, type, qty, price: stock.price, fee: q.fee, at: ts },
-    [`transactions/${uid}/${newKey('transactions')}`]: {
-      at: ts, type, sid: stock.id, name: stock.name, price: stock.price, qty, fee: q.fee, total: q.net,
+    [`accounts/${uid}/lastTrade`]: { sid: stock.id, type, qty, price: stock.price, step, gross, fee: q.fee, tx, at: ts },
+    [`transactions/${uid}/${tx}`]: {
+      at: ts, type, sid: stock.id, name: stock.name, price: Math.round(q.unit), qty, fee: q.fee, total: q.net,
     },
     [`stocks/${stock.id}/price`]: price,
-    [`history/${stock.id}/${newKey('history')}`]: { p: price, t: ts },
+    [`history/${stock.id}/${tx}`]: { p: price, t: ts },
   };
 }
 

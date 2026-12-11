@@ -1,5 +1,5 @@
 import { ALLOWED_DOMAIN } from './config.js';
-import { DEFAULT_SETTINGS, TICK_MS, priceAfterTick, quote, tradeChanges, changeRate, assetsOf } from './market.js';
+import { DEFAULT_SETTINGS, TICK_MS, maxBuy, priceAfterTick, quote, tradeChanges, changeRate, assetsOf } from './market.js';
 import { DEFAULT_COMPANY, ASPECTS, evaluate, cardOf, chanceOf, offerOf, dayOf, dayKey, dayLabel } from './company.js';
 import { $, $$, esc, won, num, signed, pct, tone, time, safeUrl, setHTML, icon, mark, toast, openDialog, priceChart, sparkline } from './ui.js';
 import { renderAdmin, refreshAdmin, adminAction, adminSubmit, adminChange, settlePastDays } from './admin.js';
@@ -45,7 +45,7 @@ function startData() {
     state.stocksLoaded = true;
     for (const id of Object.keys(state.stocks)) {
       if (!historySubs.has(id)) {
-        historySubs.set(id, backend.on(`history/${id}`, (h) => { state.history[id] = Object.values(h || {}); refresh(); }, { limit: 60 }));
+        historySubs.set(id, backend.on(`history/${id}`, (h) => { state.history[id] = Object.values(h || {}).sort((a, b) => a.t - b.t); refresh(); }, { limit: 60, orderBy: 't' }));
       }
     }
     for (const [id, off] of historySubs) {
@@ -449,6 +449,7 @@ function refreshDetail() {
     ['투자 가능 현금', won(state.account.balance)],
     ['보유 수량', `${num(q.holding.qty)}주${q.holding.qty ? `<small>평균 ${won(q.holding.invested / q.holding.qty)}</small>` : ''}`],
   ];
+  if (qty >= 1) lines.push(['체결 단가', `${won(q.unit)}<small>거래 뒤 주가 ${won(q.price)}</small>`]);
   if (!buy && state.settings.market.sellFeePercent) lines.push(['수수료', won(q.fee)]);
   if (!buy && q.cost) lines.push(['예상 손익', `<span class="${tone(q.profit)}">${signed(q.profit)} (${pct(q.profitRate)})</span>`]);
   lines.push([buy ? '결제 금액' : '받을 금액', `<b>${won(q.net)}</b>`, 'total']);
@@ -476,11 +477,11 @@ async function order() {
       const stock = state.stocks[d.sid];
       const { market } = state.settings;
       if (!stock) throw new Error('상장 폐지된 종목입니다.');
-      const { error } = quote({ stock, account: state.account, type: d.type, qty, market });
+      const { error, unit } = quote({ stock, account: state.account, type: d.type, qty, market });
       if (error) throw new Error(error);
       try {
         await backend.update(tradeChanges({ uid: state.user.uid, stock, account: state.account, type: d.type, qty, market, ts: backend.ts, newKey: backend.newKey }));
-        toast(`${stock.name} ${num(qty)}주를 ${won(stock.price)}에 ${d.type === 'buy' ? '매수' : '매도'}했습니다.`, 'success');
+        toast(`${stock.name} ${num(qty)}주를 1주당 ${won(unit)}에 ${d.type === 'buy' ? '매수' : '매도'}했습니다.`, 'success');
         break;
       } catch (e) {
         console.warn(e);
@@ -548,7 +549,7 @@ const ACTIONS = {
   order,
   max() {
     const s = state.stocks[detail.sid];
-    const n = detail.type === 'buy' ? Math.floor(state.account.balance / s.price) : state.account.portfolio?.[s.id]?.qty || 0;
+    const n = detail.type === 'buy' ? maxBuy(s, state.account.balance, state.settings.market) : state.account.portfolio?.[s.id]?.qty || 0;
     $('#qty', detail.el).value = Math.max(n, 1);
     detail.confirm = false;
     refreshDetail();
@@ -629,7 +630,7 @@ setInterval(() => {
  * 서버 프로그램이 없으므로 접속한 사람 중 한 명의 브라우저가 10초마다 주가를 움직인다.
  * 방금 움직인 사람이 계속 맡고, 그 사람이 나가면 다른 사람이 몇 초 안에 이어받는다.
  */
-const beat = { seen: 0, wait: 0, retryAt: 0, busy: false };
+const beat = { minute: 0, seen: 0, wait: 0, retryAt: 0, busy: false };
 const lastTick = () => Math.max(0, ...Object.values(state.ticks));
 const handOver = () => 1500 + Math.random() * 4000;
 
@@ -642,19 +643,22 @@ async function pulse() {
   if (last !== beat.seen) { beat.seen = last; beat.wait = handOver(); }
   if (now < last + TICK_MS + beat.wait || now < beat.retryAt) return;
 
+  // 그래프 기록은 1분에 한 번만 남긴다. 서버와 분이 어긋날 수 있는 경계 시각은 피한다.
+  const minute = Math.floor(now / 60000);
+  const logged = minute !== beat.minute && now % 60000 > 1500 && now % 60000 < 57000;
   const out = {};
   Object.values(state.stocks).filter((s) => now - (state.ticks[s.id] || 0) >= TICK_MS - 500).forEach((s) => {
     const before = state.ticks[s.id] || 0;
     const price = priceAfterTick(s, before);
     out[`ticks/${s.id}`] = backend.ts;
     out[`stocks/${s.id}/price`] = price;
-    // 그래프 기록은 1분에 한 번만 남긴다.
-    if (Math.floor(now / 60000) !== Math.floor(before / 60000)) out[`history/${s.id}/${backend.newKey('history')}`] = { p: price, t: backend.ts };
+    if (logged) out[`history/${s.id}/m${minute % 60}`] = { p: price, t: backend.ts, m: minute % 60 };
   });
   if (!Object.keys(out).length) return;
   beat.busy = true;
   try {
     await backend.update(out);
+    if (logged) beat.minute = minute;
     beat.seen = lastTick();
     beat.wait = 0;
   } catch {

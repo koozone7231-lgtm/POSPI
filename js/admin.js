@@ -43,8 +43,8 @@ const FRAMES = {
   market: () => `<section class="panel" data-slot="market"></section>
     <section class="panel"><h2>거래 조건</h2><form data-form="terms"><div class="grid2">
       <label class="field"><span>매도 수수료 (%)</span><input name="sellFeePercent" type="number" min="0" max="50" step="0.1" required value="${state.settings.market.sellFeePercent}"></label>
-      <label class="field"><span>거래 영향도 (%)</span><input name="tradeImpact" type="number" min="0" max="5" step="0.1" required value="${state.settings.market.tradeImpact}"></label></div>
-      <p class="muted">한 번 거래할 때마다 주가가 1% + √수량 × 영향도만큼 움직입니다. 최대 30%입니다.</p><div class="actions"><button class="btn primary">저장</button></div></form></section>
+      <label class="field"><span>1주당 주가 변동 (시작가의 %)</span><input name="perShare" type="number" min="0.01" max="1" step="0.01" required value="${state.settings.market.perShare}"></label></div>
+      <p class="muted">1주를 사면 주가가 이만큼 오르고, 1주를 팔면 이만큼 내립니다. 매도 수수료를 0.5%보다 낮추면 프로그램으로 실시간 변동을 예측해 이익을 낼 수 있습니다.</p><div class="actions"><button class="btn primary">저장</button></div></form></section>
     <section class="panel"><h2>기록 정리와 초기화</h2><div>
       <div class="row"><div><b>주가 기록과 시장 소식 삭제</b><p class="muted">현재 주가가 새 시작가가 됩니다.</p></div><button class="btn" data-admin="cleanup">삭제</button></div>
       <div class="row"><div><b>학급 전체 자산 초기화</b><p class="muted">모든 학생의 현금, 보유 주식, 거래 내역을 처음으로 되돌립니다.</p></div><button class="btn danger" data-admin="reset-all">초기화</button></div></div></section>`,
@@ -373,7 +373,7 @@ const SUBMIT = {
     if (state.settings.categories.includes(v.name)) toast('이미 있는 카테고리입니다.', 'error');
     else if (await run({ 'settings/categories': [...state.settings.categories, v.name] })) form.reset();
   },
-  terms: (v) => run({ 'settings/market/sellFeePercent': Number(v.sellFeePercent), 'settings/market/tradeImpact': Number(v.tradeImpact) }, '거래 조건을 저장했습니다.'),
+  terms: (v) => run({ 'settings/market/sellFeePercent': Number(v.sellFeePercent), 'settings/market/perShare': Number(v.perShare) }, '거래 조건을 저장했습니다.'),
   notice: (v) => run({ 'settings/notice': { title: v.title, content: v.content, at: backend.ts } }, '공지를 게시했습니다.'),
   async shares(v, form) {
     const port = state.accounts[v.uid]?.portfolio || {};
