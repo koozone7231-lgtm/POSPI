@@ -26,7 +26,7 @@ npm run dev
 
 ## 로그인 흐름
 
-학생은 학교 Google 계정으로 로그인해 학번과 이름을 적어 가입을 신청합니다. 선생님이 승인하면 시작 투자금을 받고 시장에 들어갑니다. 허용 도메인은 `js/config.js`의 `ALLOWED_DOMAIN`과 `database.rules.json`의 `joinRequests` 규칙, 두 곳에서 같이 바꿉니다.
+학교 Google 계정(`@gclass.ice.go.kr`)으로 로그인하면 승인 없이 바로 시작 투자금을 받고 시장에 들어갑니다. Google 이름이 `10101홍길동` 형식이면 학번과 이름을 자동으로 채우고, 아니면 한 번 입력받습니다. 들어오면 안 되는 계정은 관리자 화면에서 차단합니다. 허용 도메인은 `js/config.js`의 `ALLOWED_DOMAIN`과 `database.rules.json`의 이메일 검사에서, 시작 투자금은 `DEFAULT_BALANCE`와 `accounts` 규칙에서 같이 바꿉니다.
 
 ## 데이터 구조
 
@@ -35,10 +35,10 @@ npm run dev
 | 경로 | 내용 | 읽기 | 쓰기 |
 |---|---|---|---|
 | `admins` | 관리자 UID | 본인 | 콘솔에서만 |
-| `accounts` | 닉네임, 잔액, 보유 주식 | 가입자 | 관리자, 본인의 유효한 거래 |
-| `profiles` | 이름, 학번, 이메일 | 본인, 관리자 | 관리자 |
+| `accounts` | 닉네임, 잔액, 보유 주식 | 가입자 | 관리자, 본인의 첫 가입과 유효한 거래 |
+| `profiles` | 이름, 학번, 이메일 | 본인, 관리자 | 관리자, 본인의 첫 가입 |
 | `blocked` | 차단한 계정 | 본인, 관리자 | 관리자 |
-| `joinRequests`, `nicknameRequests` | 승인 대기 신청 | 본인, 관리자 | 본인, 관리자 |
+| `nicknameRequests` | 닉네임 변경 신청 | 본인, 관리자 | 본인, 관리자 |
 | `transactions` | 거래 내역 | 본인, 관리자 | 거래와 함께만 추가 |
 | `stocks`, `history`, `ticks` | 종목, 주가 기록 | 가입자 | 관리자, 거래에 따른 변동 |
 | `settings`, `news` | 시장 설정, 소식 | 가입자 | 관리자 |

@@ -1,4 +1,4 @@
-import { ALLOWED_DOMAIN } from './config.js';
+import { ALLOWED_DOMAIN, DEFAULT_BALANCE } from './config.js';
 import { DEFAULT_SETTINGS, TICK_MS, maxBuy, priceAfterTick, quote, tradeChanges, changeRate, assetsOf } from './market.js';
 import { DEFAULT_COMPANY, ASPECTS, evaluate, cardOf, chanceOf, offerOf, dayOf, dayKey, dayLabel } from './company.js';
 import { $, $$, esc, won, num, signed, pct, tone, time, safeUrl, setHTML, icon, mark, toast, openDialog, priceChart, sparkline } from './ui.js';
@@ -8,11 +8,11 @@ const isDemo = new URLSearchParams(location.search).has('demo');
 const { backend } = await import(isDemo ? './demo-backend.js' : './firebase-backend.js');
 
 const emptyData = () => ({
-  stocks: {}, history: {}, accounts: {}, profiles: {}, joinRequests: {}, nicknameRequests: {}, transactions: {}, news: {},
+  stocks: {}, history: {}, accounts: {}, profiles: {}, nicknameRequests: {}, transactions: {}, news: {},
   settings: structuredClone(DEFAULT_SETTINGS), blockedUsers: {}, ticks: {}, ticksLoaded: false, board: {}, results: {}, votes: {}, votesLoaded: false,
   myNicknameRequest: null, settingsLoaded: false, stocksLoaded: false,
 });
-const freshSession = () => ({ blocked: undefined, admin: undefined, account: undefined, request: undefined, tab: 'market', category: 'ALL', card: null, dismissed: null });
+const freshSession = () => ({ blocked: undefined, admin: undefined, account: undefined, joining: false, autoTried: false, tab: 'market', category: 'ALL', card: null, dismissed: null });
 
 export const state = { user: null, online: true, ...freshSession(), ...emptyData() };
 export { backend };
@@ -77,7 +77,6 @@ function startData() {
   if (state.admin) {
     on('ceo/votes', (v) => { state.votes = v || {}; state.votesLoaded = true; });
     on('blocked', (v) => { state.blockedUsers = v || {}; });
-    on('joinRequests', (v) => { state.joinRequests = v || {}; });
     on('profiles', (v) => { state.profiles = v || {}; });
     on('nicknameRequests', (v) => { state.nicknameRequests = v || {}; });
   }
@@ -107,7 +106,6 @@ backend.onAuth((user) => {
     on(`blocked/${user.uid}`, 'blocked', (v) => !!v);
     on(`admins/${user.uid}`, 'admin', (v) => v === true);
     on(`accounts/${user.uid}`, 'account');
-    on(`joinRequests/${user.uid}`, 'request');
   }
   refresh();
 });
@@ -122,12 +120,38 @@ export function refresh() {
 function currentScreen() {
   if (!state.user) return 'login';
   if (state.blocked) return 'blocked';
-  if ([state.admin, state.account, state.request, state.blocked].includes(undefined)) return 'loading';
-  if (state.admin || state.account) return 'main';
-  return state.request ? 'waiting' : 'join';
+  if ([state.admin, state.account, state.blocked].includes(undefined)) return 'loading';
+  if (state.joining) return 'loading';
+  return state.admin || state.account ? 'main' : 'join';
+}
+
+/* ---------- 가입 ---------- */
+/** 학교 계정 이름은 보통 '10101홍길동'처럼 학번과 이름이 붙어 있다. */
+function nameParts(text) {
+  const m = /^\s*(\d{4,6})[\s_.-]*(\S.{0,11}?)\s*$/.exec(text || '');
+  return m && { studentId: m[1], name: m[2] };
+}
+
+/** 승인 없이 바로 계정을 만든다. 시작 금액과 이메일은 보안 규칙이 검사한다. */
+async function enroll({ studentId, name }) {
+  const { uid, email } = state.user;
+  state.joining = true;
+  refresh();
+  await run({
+    [`accounts/${uid}`]: { nickname: name, balance: DEFAULT_BALANCE, initialBalance: DEFAULT_BALANCE },
+    [`profiles/${uid}`]: { name, studentId, email },
+  }, `${name} 학생, 환영합니다. 투자금 ${won(DEFAULT_BALANCE)}을 받았습니다.`);
+  if (state.user?.uid !== uid) return;
+  state.joining = false;
+  refresh();
 }
 
 function draw() {
+  if (currentScreen() === 'join' && !state.autoTried) {
+    state.autoTried = true;
+    const who = nameParts(state.user.name);
+    if (who) enroll(who);
+  }
   const next = currentScreen();
   if (next === 'login' && $('#login-notice')) $('#login-notice').textContent = loginNotice;
   if (next === screen) {
@@ -174,15 +198,12 @@ const SCREENS = {
       <button class="google" data-act="login">${googleLogo}<span>Google 계정으로 로그인</span></button>
       <label class="check"><input type="checkbox" id="remember" checked> 이 기기에서 로그인 유지</label>
       <p id="login-notice" class="login-notice" role="alert">${esc(loginNotice)}</p>`),
-  join: () => gate(`<h2>가입 신청</h2><p>선생님이 확인하면 투자금을 받고 시작할 수 있습니다.</p>
+  join: () => gate(`<h2>학번과 이름을 알려 주세요</h2><p>입력하면 투자금 ${won(DEFAULT_BALANCE)}을 받고 바로 시작합니다.</p>
     <form data-form="join">
-      <label class="field"><span>학번</span><input name="studentId" required maxlength="12" inputmode="numeric" autocomplete="off"></label>
-      <label class="field"><span>이름</span><input name="name" required maxlength="12" autocomplete="name"></label>
-      <button class="btn primary wide">가입 신청</button>
+      <label class="field"><span>학번</span><input name="studentId" required maxlength="12" inputmode="numeric" autocomplete="off" value="${esc(nameParts(state.user.name)?.studentId)}"></label>
+      <label class="field"><span>이름</span><input name="name" required maxlength="12" autocomplete="name" value="${esc(nameParts(state.user.name)?.name)}"></label>
+      <button class="btn primary wide">시작하기</button>
     </form>${signedIn()}`),
-  waiting: () => gate(`<h2>승인을 기다리고 있습니다</h2>
-    <p>${esc(state.request.studentId)} ${esc(state.request.name)} 학생의 신청이 접수됐습니다. 선생님이 승인하면 이 화면이 자동으로 바뀝니다.</p>
-    <button class="btn wide" data-act="cancel-join">신청 내용 고치기</button>${signedIn()}`),
   blocked: () => gate(`<h2>이용이 제한된 계정입니다</h2><p>선생님이 이 계정의 이용을 막았습니다. 궁금한 점은 선생님께 문의하세요.</p>${signedIn()}`),
   main: () => `<header class="top"><div class="bar">
       <button class="brand" data-tab="${state.account ? 'market' : 'admin'}" aria-label="POSPI103 첫 화면">${mark}<span>POSPI103</span></button>
@@ -545,7 +566,6 @@ const ACTIONS = {
   logout: () => backend.signOut(),
   settings: openSettings,
   dismiss() { state.dismissed = state.settings.notice.at; refresh(); },
-  'cancel-join': () => run({ [`joinRequests/${state.user.uid}`]: null }),
   order,
   max() {
     const s = state.stocks[detail.sid];
@@ -596,7 +616,7 @@ document.addEventListener('submit', async (e) => {
   try {
     if (kind === 'join') {
       if (!v.name || !v.studentId) toast('학번과 이름을 입력하세요.', 'error');
-      else await run({ [`joinRequests/${state.user.uid}`]: { ...v, email: state.user.email, at: backend.ts } });
+      else await enroll(v);
     } else if (kind === 'nickname') {
       if (!v.nickname || v.nickname === state.account.nickname) toast('새 닉네임을 입력하세요.', 'error');
       else if (await run({ [`nicknameRequests/${state.user.uid}`]: v.nickname }, '닉네임 변경을 신청했습니다.')) form.closest('dialog').close();

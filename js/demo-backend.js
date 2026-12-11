@@ -42,7 +42,6 @@ names.forEach((name, i) => {
 let tree = {
   admins: { 'demo-teacher': true },
   accounts, profiles, stocks, history,
-  joinRequests: { new1: { name: '윤가람', studentId: '10351', email: 'demo-a@gclass.ice.go.kr', at: now - 300000 }, new2: { name: '차민서', studentId: '10352', email: 'demo-b@gclass.ice.go.kr', at: now - 200000 } },
   nicknameRequests: { u2: '투자의신' },
   transactions: { 'demo-student': {
     [key()]: { at: now - 7200000, type: 'buy', sid: 'ST_002', name: 'AI 테크랩', price: 5025, qty: 20, fee: 0, total: 100500 },
@@ -88,7 +87,7 @@ export const backend = {
   now: () => Date.now(),
   onAuth(cb) { authCb = cb; queueMicrotask(() => cb(null)); return () => {}; },
   async signIn({ as = 'student' } = {}) {
-    authCb({ student: { uid: 'demo-student', email: 'demo@gclass.ice.go.kr', name: '김데모' }, teacher: { uid: 'demo-teacher', email: 'teacher@gclass.ice.go.kr', name: '데모 선생님' }, guest: { uid: `guest${Date.now()}`, email: 'new@gclass.ice.go.kr', name: '새 학생' } }[as]);
+    authCb({ student: { uid: 'demo-student', email: 'demo@gclass.ice.go.kr', name: '김데모' }, teacher: { uid: 'demo-teacher', email: 'teacher@gclass.ice.go.kr', name: '데모 선생님' }, guest: { uid: `guest${Date.now()}`, email: 'new@gclass.ice.go.kr', name: '10353윤가람' } }[as]);
   },
   async signOut() { authCb(null); },
   on(path, cb, { limit, orderBy } = {}) {

@@ -83,14 +83,33 @@ test('마감되면 거래할 수 없고 매도 수수료를 뺄 수 없다', asy
   await assertFails(send(trade('sell', 4, { sid: 'ST_002' })));
   await assertSucceeds(send(trade('sell', 4, { sid: 'ST_002', market: { ...DEFAULT_SETTINGS.market, sellFeePercent: 5 } })));
 });
-test('가입 신청은 학교 계정 본인만, 승인은 관리자만 한다', async () => {
-  const req = (email) => ({ name: '홍길동', studentId: '10399', email, at: ts });
-  await assertSucceeds(set(ref(dbOf('new', school), 'pospi/joinRequests/new'), req(school.email)));
-  await assertFails(set(ref(dbOf('n2', { email: 'x@gmail.com', email_verified: true }), 'pospi/joinRequests/n2'), req('x@gmail.com')));
-  await assertFails(set(ref(dbOf('n3', school), 'pospi/joinRequests/n3'), req('other@gclass.ice.go.kr')));
-  await assertFails(set(ref(dbOf('new', school), 'pospi/accounts/new'), s1));
-  await assertFails(get(ref(dbOf('new', school), 'pospi/stocks')));
-  await assertSucceeds(send({ 'accounts/new': { nickname: '홍길동', balance: 1, initialBalance: 1 }, 'profiles/new': { name: '홍길동' }, 'joinRequests/new': null }, 'teacher'));
+const joinAs = (uid, { email = school.email, account = {}, profile = {} } = {}) => ({
+  [`accounts/${uid}`]: { nickname: '홍길동', balance: 1000000, initialBalance: 1000000, ...account },
+  [`profiles/${uid}`]: { name: '홍길동', studentId: '10399', email, ...profile },
+});
+test('학교 계정은 승인 없이 정해진 투자금으로 한 번만 가입한다', async () => {
+  await assertFails(get(ref(dbOf('new'), 'pospi/stocks')));
+  await assertFails(send(joinAs('new', { account: { balance: 9e9 } }), 'new'));
+  await assertFails(send(joinAs('new', { account: { initialBalance: 1 } }), 'new'));
+  await assertFails(send(joinAs('new', { account: { portfolio: { ST_001: { qty: 5, invested: 0 } } } }), 'new'));
+  await assertFails(send(joinAs('new', { email: 'other@gclass.ice.go.kr' }), 'new'));
+  await assertFails(send(joinAs('new', { account: { nickname: '딴이름' } }), 'new'));
+  await assertFails(send(joinAs('new', { profile: { junk: 'x' } }), 'new'));
+  await assertFails(send(joinAs('new', { profile: { studentId: '1'.repeat(50) } }), 'new'));
+  await assertFails(set(ref(dbOf('new'), 'pospi/accounts/new'), joinAs('new')['accounts/new']));
+  await assertFails(set(ref(dbOf('new'), 'pospi/profiles/new'), joinAs('new')['profiles/new']));
+  await assertFails(send(joinAs('other'), 'new'));
+  const outside = { email: 'x@gmail.com', email_verified: true };
+  await assertFails(update(ref(dbOf('out', outside), 'pospi'), joinAs('out', { email: outside.email })));
+  await assertSucceeds(send(joinAs('new'), 'new'));
+  await assertSucceeds(get(ref(dbOf('new'), 'pospi/stocks')));
+  await assertSucceeds(send(trade('buy', 1, { uid: 'new', account: joinAs('new')['accounts/new'] }), 'new'));
+  // 돈을 다 쓴 뒤 다시 가입해 처음으로 되돌리거나, 이름을 바꿀 수 없다.
+  await assertFails(send(joinAs('new'), 'new'));
+  await assertFails(set(ref(dbOf('new'), 'pospi/accounts/new'), null));
+  await assertFails(set(ref(dbOf('new'), 'pospi/profiles/new/name'), '딴이름'));
+  await assertSucceeds(send({ 'accounts/new': null, 'profiles/new': null }, 'teacher'));
+  await assertSucceeds(send(joinAs('new'), 'new'));
 });
 test('관리자 권한과 개인정보는 보호된다', async () => {
   await assertFails(set(ref(dbOf('s1'), 'pospi/admins/s1'), true));
@@ -184,7 +203,7 @@ test('실시간 변동으로 주가를 조작할 수 없다', async () => {
   await assertSucceeds(send({ 'ticks/ST_001': null }, 'teacher'));
 });
 
-test('차단된 계정은 읽기, 거래, 투표, 가입 신청을 할 수 없다', async () => {
+test('차단된 계정은 읽기, 거래, 투표, 가입을 할 수 없다', async () => {
   const entry = { name: '가', studentId: '1', at: ts };
   await assertFails(set(ref(dbOf('s2'), 'pospi/blocked/s1'), entry));
   await assertFails(set(ref(dbOf('teacher'), 'pospi/blocked/teacher'), entry));
@@ -196,7 +215,7 @@ test('차단된 계정은 읽기, 거래, 투표, 가입 신청을 할 수 없�
   await assertFails(send(tickOf('ST_001', 0)));
   await adminSet('settings/ceo/enabled', true);
   await assertFails(vote('s1'));
-  await assertFails(set(ref(dbOf('new', school), 'pospi/joinRequests/new'), { name: '나', studentId: '2', email: school.email, at: ts }));
+  await assertFails(send(joinAs('new'), 'new'));
   await assertFails(set(ref(dbOf('s1'), 'pospi/blocked/s1'), null));
   await assertSucceeds(get(ref(dbOf('s1'), 'pospi/blocked/s1')));
   await assertFails(get(ref(dbOf('s2'), 'pospi/blocked')));

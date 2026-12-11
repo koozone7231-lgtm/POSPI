@@ -32,9 +32,7 @@ const stockFields = (s = {}) => `<div class="grid2">
 /* ---------- 화면 ---------- */
 // 입력란이 있는 틀은 탭을 열 때 한 번만 그리고, 실시간 값은 data-slot 안에서만 갱신한다.
 const FRAMES = {
-  students: () => `<section class="panel"><div class="head"><h2>가입 신청</h2><form data-form="approve-all" class="inline">
-      <label>시작 투자금 <input id="grant" type="number" min="0" step="1" value="${DEFAULT_BALANCE}"></label><button class="btn small">모두 승인</button></form></div><div data-slot="joins"></div></section>
-    <section class="panel" data-slot="nicks" hidden></section>
+  students: () => `<section class="panel" data-slot="nicks" hidden></section>
     <section class="panel"><div class="head"><h2>학생 계정</h2><span class="muted" data-slot="count"></span></div><div data-slot="users"></div></section>
     <section class="panel" data-slot="blocked" hidden></section>`,
   stocks: () => `<section class="panel"><div class="head"><h2>상장 종목</h2><div class="inline"><button class="btn small" data-admin="samples">예시 9종 추가</button><button class="btn small" data-admin="boost">전 종목 30% 올리기</button><button class="btn small" data-admin="reset-prices">시작가로 되돌리기</button></div></div><div data-slot="stocks"></div></section>
@@ -66,11 +64,6 @@ const uidButton = (action, uid, label, cls = '') => `<button class="btn small ${
 
 const SLOTS = {
   students() {
-    const joins = Object.entries(state.joinRequests).sort((a, b) => a[1].at - b[1].at);
-    slot('joins', joins.map(([uid, j]) => `<div class="row"><div><b>${esc(j.studentId)} ${esc(j.name)}</b><p class="muted">${esc(j.email)}, ${time(j.at, true)}</p></div><div class="inline">${uidButton('block', uid, '차단', 'quiet-danger')}${uidButton('reject', uid, '거절')}${uidButton('approve', uid, '승인', 'primary')}</div></div>`).join('')
-      || '<p class="muted">대기 중인 신청이 없습니다.</p>');
-    $('[data-form="approve-all"] button').disabled = !joins.length;
-
     const nicks = Object.entries(state.nicknameRequests);
     $('[data-slot="nicks"]').hidden = !nicks.length;
     slot('nicks', `<h2>닉네임 변경 신청</h2><div>${nicks.map(([uid, n]) => `<div class="row"><div><b>${esc(n)}</b><p class="muted">${esc(personName(uid))} 학생, 지금은 ${esc(state.accounts[uid]?.nickname)}</p></div><div class="inline">${uidButton('nick-no', uid, '거절')}${uidButton('nick-ok', uid, '승인', 'primary')}</div></div>`).join('')}</div>`);
@@ -83,8 +76,8 @@ const SLOTS = {
     slot('count', `${uids.length}명`);
     slot('users', uids.length ? `<div class="table flat"><table><thead><tr><th>학번</th><th>이름</th><th>닉네임</th><th class="r">현금</th><th class="r">주식</th><th class="r">관리</th></tr></thead><tbody>${uids.map((uid) => {
       const a = state.accounts[uid];
-      return `<tr><td>${esc(idOf(uid))}</td><td><b>${esc(personName(uid))}</b></td><td>${esc(a.nickname)}</td><td class="r">${won(a.balance)}</td><td class="r">${won(assetsOf(a, state.stocks).stockValue)}</td><td class="r"><span class="inline end">${uidButton('nick', uid, '닉네임')}${uidButton('cash', uid, '잔액')}${uidButton('shares', uid, '주식')}${state.blockedUsers[uid] || uid === state.user.uid ? '' : uidButton('block', uid, '차단', 'quiet-danger')}${uidButton('remove', uid, '삭제', 'quiet-danger')}</span></td></tr>`;
-    }).join('')}</tbody></table></div>` : '<p class="muted">가입한 학생이 없습니다. 학생이 Google 계정으로 로그인해 신청하면 위에 나타납니다.</p>');
+      return `<tr><td>${esc(idOf(uid))}</td><td><b>${esc(personName(uid))}</b><small>${esc(state.profiles[uid]?.email)}</small></td><td>${esc(a.nickname)}</td><td class="r">${won(a.balance)}</td><td class="r">${won(assetsOf(a, state.stocks).stockValue)}</td><td class="r"><span class="inline end">${uidButton('nick', uid, '닉네임')}${uidButton('cash', uid, '잔액')}${uidButton('shares', uid, '주식')}${state.blockedUsers[uid] || uid === state.user.uid ? '' : uidButton('block', uid, '차단', 'quiet-danger')}${uidButton('remove', uid, '삭제', 'quiet-danger')}</span></td></tr>`;
+    }).join('')}</tbody></table></div>` : '<p class="muted">가입한 학생이 없습니다. 학교 Google 계정으로 로그인하면 바로 여기에 나타납니다.</p>');
   },
 
   stocks() {
@@ -125,18 +118,6 @@ const SLOTS = {
 export const refreshAdmin = () => SLOTS[section]?.();
 
 /* ---------- 동작 ---------- */
-const approveChanges = (uid, balance) => {
-  const j = state.joinRequests[uid];
-  return {
-    [`accounts/${uid}`]: { nickname: j.name, balance, initialBalance: balance },
-    [`profiles/${uid}`]: { name: j.name, studentId: j.studentId, email: j.email },
-    [`joinRequests/${uid}`]: null,
-  };
-};
-const grant = () => {
-  const n = Math.floor(Number($('#grant').value));
-  return $('#grant').value !== '' && n >= 0 ? n : DEFAULT_BALANCE;
-};
 const setPrice = (out, sid, price) => {
   out[`stocks/${sid}/price`] = price;
   out[`history/${sid}/${backend.newKey('history')}`] = { p: price, t: backend.ts };
@@ -154,11 +135,6 @@ const listStock = (out, id, s) => {
 const DO = {
   section(b) { section = b.dataset.section; renderAdmin($('#view')); refreshAdmin(); },
 
-  approve: (b) => run(approveChanges(b.dataset.uid, grant()), `${state.joinRequests[b.dataset.uid].name} 학생을 승인했습니다.`),
-  async reject(b) {
-    const { uid } = b.dataset;
-    if (await ask({ title: `${state.joinRequests[uid].name} 학생의 신청을 거절할까요?`, message: '학생은 다시 신청할 수 있습니다.', ok: '거절', danger: true })) await run({ [`joinRequests/${uid}`]: null });
-  },
   'nick-ok': (b) => run({ [`accounts/${b.dataset.uid}/nickname`]: state.nicknameRequests[b.dataset.uid], [`nicknameRequests/${b.dataset.uid}`]: null }, '닉네임을 바꿨습니다.'),
   'nick-no': (b) => run({ [`nicknameRequests/${b.dataset.uid}`]: null }, '신청을 거절했습니다.'),
   async nick(b) {
@@ -180,15 +156,15 @@ const DO = {
   },
   async block(b) {
     const { uid } = b.dataset;
-    const who = state.profiles[uid] || state.joinRequests[uid];
+    const who = state.profiles[uid];
     if (!who) return;
-    if (!await ask({ title: `${who.name} 학생을 차단할까요?`, message: '이 계정으로는 앱을 볼 수도, 거래하거나 다시 가입을 신청할 수도 없습니다. 자산은 남아 있고, 나중에 해제할 수 있습니다.', ok: '차단', danger: true })) return;
-    await run({ ...leaveBoards(uid), [`joinRequests/${uid}`]: null, [`blocked/${uid}`]: { name: who.name, studentId: who.studentId, at: backend.ts } }, `${who.name} 학생을 차단했습니다.`);
+    if (!await ask({ title: `${who.name} 학생을 차단할까요?`, message: '이 계정으로는 앱을 볼 수도, 거래할 수도 없습니다. 자산은 남아 있고, 나중에 해제할 수 있습니다.', ok: '차단', danger: true })) return;
+    await run({ ...leaveBoards(uid), [`blocked/${uid}`]: { name: who.name, studentId: who.studentId, at: backend.ts } }, `${who.name} 학생을 차단했습니다.`);
   },
   unblock: (b) => run({ [`blocked/${b.dataset.uid}`]: null }, '차단을 해제했습니다.'),
   async remove(b) {
     const { uid } = b.dataset;
-    if (!await ask({ title: `${personName(uid)} 학생 계정을 삭제할까요?`, message: '자산과 거래 내역이 모두 지워지며 되돌릴 수 없습니다.', ok: '삭제', danger: true })) return;
+    if (!await ask({ title: `${personName(uid)} 학생 계정을 삭제할까요?`, message: '자산과 거래 내역이 모두 지워지며 되돌릴 수 없습니다. 학생이 다시 로그인하면 처음 투자금으로 새로 시작합니다. 들어오지 못하게 하려면 차단하세요.', ok: '삭제', danger: true })) return;
     const out = Object.fromEntries(['accounts', 'profiles', 'transactions', 'nicknameRequests'].map((k) => [`${k}/${uid}`, null]));
     Object.assign(out, leaveBoards(uid));
     Object.values(state.stocks).filter((s) => s.founders?.[uid]).forEach((s) => { out[`stocks/${s.id}/founders/${uid}`] = null; });
@@ -351,10 +327,6 @@ const stockFrom = (v) => ({
 });
 
 const SUBMIT = {
-  async 'approve-all'() {
-    const uids = Object.keys(state.joinRequests);
-    if (uids.length) await run(Object.assign({}, ...uids.map((u) => approveChanges(u, grant()))), `${uids.length}명을 승인했습니다.`);
-  },
   async 'add-stock'(v, form) {
     const price = Number(v.price);
     const out = {};
