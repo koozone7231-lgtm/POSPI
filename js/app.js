@@ -1,14 +1,15 @@
 import { ALLOWED_DOMAIN } from './config.js';
-import { DEFAULT_SETTINGS, DEFAULT_CEO, CARDS, quote, tradeChanges, changeRate, assetsOf } from './market.js';
+import { DEFAULT_SETTINGS, quote, tradeChanges, changeRate, assetsOf } from './market.js';
+import { DEFAULT_COMPANY, ASPECTS, evaluate, cardOf, chanceOf, offerOf, dayOf, dayKey, dayLabel } from './company.js';
 import { $, $$, esc, won, num, signed, pct, tone, time, safeUrl, setHTML, icon, mark, toast, openDialog, priceChart, sparkline } from './ui.js';
-import { renderAdmin, refreshAdmin, adminAction, adminSubmit, adminChange, stopLive } from './admin.js';
+import { renderAdmin, refreshAdmin, adminAction, adminSubmit, adminChange, stopLive, settlePastDays } from './admin.js';
 
 const isDemo = new URLSearchParams(location.search).has('demo');
 const { backend } = await import(isDemo ? './demo-backend.js' : './firebase-backend.js');
 
 const emptyData = () => ({
   stocks: {}, history: {}, accounts: {}, profiles: {}, joinRequests: {}, nicknameRequests: {}, transactions: {}, news: {},
-  settings: structuredClone(DEFAULT_SETTINGS), ceo: { assignments: {}, decisions: {} },
+  settings: structuredClone(DEFAULT_SETTINGS), board: {}, results: {}, votes: {}, votesLoaded: false,
   myNicknameRequest: null, settingsLoaded: false, stocksLoaded: false,
 });
 const freshSession = () => ({ admin: undefined, account: undefined, request: undefined, tab: 'market', category: 'ALL', card: null, dismissed: null });
@@ -19,6 +20,8 @@ export { backend };
 let subs = []; // 로그인한 동안의 구독
 let dataSubs = []; // 시장에 들어와 있는 동안의 구독
 const historySubs = new Map();
+let voteSub = { key: '', off: null };
+let loginNotice = '';
 let screen = '';
 let queued = false;
 
@@ -29,6 +32,8 @@ function stopData() {
   dataSubs = [];
   historySubs.forEach((off) => off());
   historySubs.clear();
+  voteSub.off?.();
+  voteSub = { key: '', off: null };
   Object.assign(state, emptyData());
 }
 
@@ -65,10 +70,12 @@ function startData() {
   });
   on('accounts', (v) => { state.accounts = v || {}; });
   on('news', (v) => { state.news = v || {}; }, { limit: 30 });
-  on('ceo', (v) => { state.ceo = { assignments: v?.assignments || {}, decisions: v?.decisions || {} }; });
+  on('ceo/board', (v) => { state.board = v || {}; });
+  on('ceo/results', (v) => { state.results = v || {}; }, { limit: 14 });
   on(`transactions/${uid}`, (v) => { state.transactions = v || {}; }, { limit: 200 });
   on(`nicknameRequests/${uid}`, (v) => { state.myNicknameRequest = v; });
   if (state.admin) {
+    on('ceo/votes', (v) => { state.votes = v || {}; state.votesLoaded = true; });
     on('joinRequests', (v) => { state.joinRequests = v || {}; });
     on('profiles', (v) => { state.profiles = v || {}; });
     on('nicknameRequests', (v) => { state.nicknameRequests = v || {}; });
@@ -76,7 +83,16 @@ function startData() {
 }
 
 backend.onConnection((ok) => { state.online = ok; refresh(); });
+const isSchool = (user) => user.email.toLowerCase().endsWith(`@${ALLOWED_DOMAIN}`);
+
 backend.onAuth((user) => {
+  if (user && !isSchool(user)) {
+    // 학교 계정이 아니면 바로 내보낸다. 보안 규칙도 같은 조건으로 모든 읽기와 쓰기를 막는다.
+    loginNotice = `${user.email}은(는) 학교 계정이 아닙니다. @${ALLOWED_DOMAIN} 계정을 선택하세요.`;
+    backend.signOut();
+    return;
+  }
+  if (user) loginNotice = '';
   subs.forEach((off) => off());
   subs = [];
   stopData();
@@ -105,12 +121,12 @@ function currentScreen() {
   if (!state.user) return 'login';
   if ([state.admin, state.account, state.request].includes(undefined)) return 'loading';
   if (state.admin || state.account) return 'main';
-  if (state.request) return 'waiting';
-  return state.user.email.toLowerCase().endsWith(`@${ALLOWED_DOMAIN}`) ? 'join' : 'blocked';
+  return state.request ? 'waiting' : 'join';
 }
 
 function draw() {
   const next = currentScreen();
+  if (next === 'login' && $('#login-notice')) $('#login-notice').textContent = loginNotice;
   if (next === screen) {
     if (next === 'main') refreshMain();
     return;
@@ -150,7 +166,8 @@ const SCREENS = {
       <button class="btn wide" data-act="login" data-as="guest">처음 가입하는 학생으로 보기</button>`
     : `<h2>로그인</h2><p>학교 Google 계정(@${ALLOWED_DOMAIN})을 사용하세요.</p>
       <button class="google" data-act="login">${googleLogo}<span>Google 계정으로 로그인</span></button>
-      <label class="check"><input type="checkbox" id="remember" checked> 이 기기에서 로그인 유지</label>`),
+      <label class="check"><input type="checkbox" id="remember" checked> 이 기기에서 로그인 유지</label>
+      <p id="login-notice" class="login-notice" role="alert">${esc(loginNotice)}</p>`),
   join: () => gate(`<h2>가입 신청</h2><p>선생님이 확인하면 투자금을 받고 시작할 수 있습니다.</p>
     <form data-form="join">
       <label class="field"><span>학번</span><input name="studentId" required maxlength="12" inputmode="numeric" autocomplete="off"></label>
@@ -160,9 +177,6 @@ const SCREENS = {
   waiting: () => gate(`<h2>승인을 기다리고 있습니다</h2>
     <p>${esc(state.request.studentId)} ${esc(state.request.name)} 학생의 신청이 접수됐습니다. 선생님이 승인하면 이 화면이 자동으로 바뀝니다.</p>
     <button class="btn wide" data-act="cancel-join">신청 내용 고치기</button>${signedIn()}`),
-  blocked: () => gate(`<h2>학교 계정이 아닙니다</h2><p>@${ALLOWED_DOMAIN} 계정으로 다시 로그인하세요.</p>${signedIn()}
-    <details><summary>선생님이신가요?</summary><p>아래 UID를 Firebase의 관리자 목록에 등록하면 이 계정으로 관리할 수 있습니다.</p>
-    <div class="uid"><code>${esc(state.user.uid)}</code><button class="btn small" data-act="copy-uid">복사</button></div></details>`),
   main: () => `<header class="top"><div class="bar">
       <button class="brand" data-tab="${state.account ? 'market' : 'admin'}" aria-label="POSPI 첫 화면">${mark}<span>POSPI</span></button>
       <nav id="nav" aria-label="주 메뉴"></nav>
@@ -175,7 +189,21 @@ const SCREENS = {
 };
 
 const TABS = [['market', '시장', 'market'], ['portfolio', '내 자산', 'wallet'], ['ceo', '경영실', 'building'], ['history', '거래 내역', 'list'], ['ranking', '순위', 'trophy']];
-const myStockId = () => Object.keys(state.ceo.assignments).find((sid) => state.ceo.assignments[sid] === state.user?.uid && state.stocks[sid]);
+const myStockId = () => Object.keys(state.board).find((sid) => state.board[sid]?.[state.user?.uid] && state.stocks[sid]);
+export const today = () => dayOf(backend.now());
+
+/** 임원은 자기 회사의 오늘 투표만 볼 수 있다. 회사나 날짜가 바뀌면 구독도 바꾼다. */
+function watchVotes() {
+  if (state.admin) return;
+  const sid = myStockId();
+  const day = dayKey(today());
+  const key = sid && state.settings.ceo.enabled ? `ceo/votes/${day}/${sid}` : '';
+  if (voteSub.key === key) return;
+  voteSub.off?.();
+  voteSub = { key, off: null };
+  state.votes = {};
+  if (key) voteSub.off = backend.on(key, (v) => { state.votes = { [day]: { [sid]: v || {} } }; refresh(); });
+}
 const canManage = () => state.settings.ceo.enabled && !!myStockId();
 
 function drawChrome() {
@@ -199,6 +227,8 @@ function drawTab() {
 
 function refreshMain() {
   if (state.tab === 'ceo' && state.settingsLoaded && !canManage()) { state.tab = 'market'; drawTab(); return; }
+  watchVotes();
+  if (state.admin) settlePastDays();
   drawChrome();
   if (state.tab === 'admin') refreshAdmin();
   else setHTML($('#view'), VIEWS[state.tab]());
@@ -278,18 +308,51 @@ const VIEWS = {
     const sid = myStockId();
     const s = state.stocks[sid];
     if (!s) return '<div class="boot">기업 정보를 불러오는 중입니다</div>';
-    const m = { ...DEFAULT_CEO, ...s.ceo };
-    const sent = state.ceo.decisions[sid];
-    const pick = state.card || sent?.cardId;
+    const day = today();
+    const company = { ...DEFAULT_COMPANY, ...s.ceo };
+    const members = Object.keys(state.board[sid]);
+    const votes = state.votes[dayKey(day)]?.[sid] || {};
+    const mine = votes[state.user.uid]?.cardId;
+    const pick = state.card || mine;
+    const done = state.results[dayKey(day)]?.[sid];
+    const voted = members.filter((u) => votes[u]).length;
+    const names = (id) => members.filter((u) => votes[u]?.cardId === id).map((u) => esc(state.accounts[u]?.nickname || '임원')).join(', ');
+    const past = Object.keys(state.results).sort().reverse().filter((k) => state.results[k][sid] && !(done && k === dayKey(day)));
+
+    const cards = () => `<p class="muted">임원이 한 표씩 투표하고, 가장 많은 표를 받은 방향을 실행합니다. 동점이면 무작위로 정합니다. 카드는 자정마다 바뀝니다.</p>
+      <div class="cards" role="radiogroup" aria-label="오늘의 경영 카드">${offerOf(sid, day).map((c) => {
+        const short = c.cost > company.fund;
+        const who = names(c.id);
+        return `<button class="card" role="radio" aria-checked="${pick === c.id}" data-card="${c.id}" data-key="${c.id}" ${short ? 'disabled' : ''}>${icon(c.icon)}<b>${c.title}</b><span>${c.desc}</span>
+          <dl><div><dt>비용</dt><dd>${c.cost ? won(c.cost) : '없음'}</dd></div><div><dt>성공 확률</dt><dd>${Math.round(chanceOf(c, company) * 100)}%</dd></div><div><dt>성공하면</dt><dd><span class="up">+${c.up[0]}~${c.up[1]}%</span><small>${scoreText(c.fx[0])}</small></dd></div><div><dt>실패하면</dt><dd><span class="down">-${c.down[0]}~${c.down[1]}%</span><small>${scoreText(c.fx[1])}</small></dd></div></dl>
+          <span class="voters">${short ? '자본금이 부족합니다' : who ? `<b>${who.split(', ').length}표</b> ${who}` : '아직 표가 없습니다'}</span></button>`;
+      }).join('')}</div>
+      <div class="actions"><button class="btn primary" data-act="submit-card" ${state.card && state.card !== mine ? '' : 'disabled'}>${mine ? '투표 바꾸기' : '이 방향에 투표'}</button></div>`;
+
     return `<section class="summary">
-        <div class="lead"><span>${esc(s.name)} 경영실, ${state.settings.ceo.round}일차</span><strong>${won(s.price)}</strong><em class="${tone(changeRate(s))}">시작가 대비 ${pct(changeRate(s))}</em></div>
-        <dl><div><dt>기술력</dt><dd>${num(m.tech)}점</dd></div><div><dt>브랜드 인지도</dt><dd>${num(m.brand)}점</dd></div><div><dt>유보금</dt><dd>${won(m.fund)}</dd></div></dl></section>
-      <div class="head"><h1>오늘의 경영 전략</h1><span class="status ${sent ? 'on' : ''}">${sent ? '제출 완료' : '선택 전'}</span></div>
-      <p class="muted">카드 한 장을 골라 제출하세요. 선생님이 집계하면 주가에 반영됩니다. 집계 전에는 바꿔 낼 수 있습니다.</p>
-      <div class="cards" role="radiogroup" aria-label="경영 전략">${CARDS.map((c) => `<button class="card" role="radio" aria-checked="${pick === c.id}" data-card="${c.id}" data-key="${c.id}" ${c.cost > m.fund ? 'disabled' : ''}>${icon(c.icon)}<b>${c.title}</b><span>${c.desc}</span><span class="foot"><em>${c.effect}</em><em>${c.cost > 0 ? `비용 ${won(c.cost)}` : '비용 없음'}</em></span></button>`).join('')}</div>
-      <div class="actions"><button class="btn primary" data-act="submit-card" ${pick && pick !== sent?.cardId ? '' : 'disabled'}>${sent ? '선택 바꿔 제출' : '선택한 전략 제출'}</button></div>`;
+        <div class="lead"><span>${esc(s.name)} 경영실</span><strong>${won(s.price)}</strong><em class="${tone(changeRate(s))}">시작가 대비 ${pct(changeRate(s))}</em></div>
+        <dl><div><dt>자본금</dt><dd>${won(company.fund)}</dd></div><div><dt>기업 평가</dt><dd>${evaluate(company).total}점</dd></div></dl></section>
+      <section class="panel rating"><h2>기업 평가</h2>${rating(company)}</section>
+      <div class="head"><h1>${dayLabel(day)} 경영 회의</h1><span class="status ${done || voted === members.length ? 'on' : ''}">${done ? '집계 완료' : `임원 ${members.length}명 중 ${voted}명 투표`}</span></div>
+      ${done ? `${resultCard(done)}<p class="muted">내일 새로운 카드가 나옵니다.</p>` : cards()}
+      ${past.length ? `<div class="head"><h1>지난 결정</h1></div><div class="stocks">${past.map((k) => resultRow(Number(k.slice(1)), state.results[k][sid])).join('')}</div>` : ''}`;
   },
 };
+
+const scoreText = (fx) => Object.entries(fx || {}).map(([k, v]) => `${ASPECTS[k]} ${v > 0 ? '+' : ''}${v}`).join(', ');
+/** 다섯 방면 점수와 주가 반영 폭 */
+function rating(company) {
+  const { scores, total, effect } = evaluate(company);
+  return `<p>종합 <b>${total}점</b>, 경영 결과가 나올 때 주가에 <b class="${tone(effect)}">${pct(effect)}</b> 반영</p>
+    <dl class="meters">${Object.entries(scores).map(([k, v]) => `<div><dt>${ASPECTS[k]}</dt><dd><span class="meter" aria-hidden="true"><i style="width:${v}%"></i></span><b>${v}점</b></dd></div>`).join('')}</dl>
+    <p class="muted">50점이 보통입니다. 점수가 높은 방면의 카드는 성공 확률이 올라갑니다.</p>`;
+}
+
+const resultCard = (r) => `<section class="outcome ${r.ok ? 'win' : 'lose'}"><span class="tag">${r.ok ? '성공' : '실패'}</span>
+  <h2>${esc(cardOf(r.cardId)?.title)}</h2><p>${esc(r.message)}</p>
+  <dl><div><dt>주가</dt><dd class="${tone(r.rate)}">${pct(r.rate)}</dd></div>${r.evalRate === undefined ? '' : `<div><dt>경영 결과</dt><dd>${pct(r.cardRate)}</dd></div><div><dt>기업 평가 반영</dt><dd>${pct(r.evalRate)}</dd></div>`}<div><dt>자본금</dt><dd>${signed(r.money)}</dd></div></dl>${r.scores ? `<p>평가 변화: ${scoreText(r.scores)}</p>` : ''}</section>`;
+const resultRow = (day, r) => `<div class="decision"><div><b>${esc(cardOf(r.cardId)?.title)}</b> <span class="tag">${r.ok ? '성공' : '실패'}</span><p class="muted">${dayLabel(day)}, ${esc(r.message)}</p></div>
+  <div class="r"><b class="${tone(r.rate)}">${pct(r.rate)}</b><small>자본금 ${signed(r.money)}</small></div></div>`;
 
 /* ---------- 종목 상세와 거래 ---------- */
 let detail = null; // 열려 있는 종목 창의 상태
@@ -300,13 +363,13 @@ function openStock(sid) {
   const el = openDialog(`<div class="sheet">
     <header><div><h2></h2><p class="muted"></p></div><div class="now"></div><button class="icon-btn" data-close aria-label="닫기">${icon('close')}</button></header>
     <div class="split"><section>
-      <div class="seg panes" role="tablist">${[['chart', '주가'], ['desc', '기업 소개'], ['poster', '포스터'], ['ppt', '발표 자료']].map(([k, l]) => `<button role="tab" data-pane="${k}">${l}</button>`).join('')}</div>
+      <div class="seg panes" role="tablist">${[['chart', '주가'], ['rating', '평가'], ['desc', '기업 소개'], ['poster', '포스터'], ['ppt', '발표 자료']].map(([k, l]) => `<button role="tab" data-pane="${k}">${l}</button>`).join('')}</div>
       <div class="pane"></div></section>
     ${state.account ? `<section class="order">
       <div class="seg" role="tablist"><button role="tab" data-type="buy">매수</button><button role="tab" data-type="sell">매도</button></div>
       <label class="field"><span>수량</span><span class="qty"><input id="qty" type="number" min="1" step="1" value="1" inputmode="numeric"><button type="button" class="btn small" data-act="max">최대</button></span></label>
       <dl class="lines"></dl><p class="why" role="status"></p>
-      <button class="btn wide go" data-act="order"></button><button class="btn wide" data-act="order-back" hidden>수정</button></section>` : ''}
+      <button class="btn wide go" data-act="order"></button></section>` : ''}
     </div></div>`, { className: 'detail', onClose: () => { detail = null; } });
   detail = { sid, el, pane: 'chart', type: 'buy', slide: 0, confirm: false, busy: false, chartKey: '' };
   $('#qty', el)?.addEventListener('input', () => { detail.confirm = false; refreshDetail(); });
@@ -323,8 +386,15 @@ function drawPane(s) {
     drawChart(s);
     return;
   }
+  if (detail.pane === 'rating') {
+    p.innerHTML = `<div class="rating">${rating({ ...DEFAULT_COMPANY, ...s.ceo })}</div>`;
+    return;
+  }
   if (detail.pane === 'desc') {
-    p.innerHTML = `<p class="desc">${esc(s.desc) || '등록된 기업 소개가 없습니다.'}</p>`;
+    const c = { ...DEFAULT_COMPANY, ...s.ceo };
+    const board = Object.keys(state.board[s.id] || {}).map((u) => esc(state.accounts[u]?.nickname)).filter(Boolean).join(', ');
+    p.innerHTML = `<p class="desc">${esc(s.desc) || '등록된 기업 소개가 없습니다.'}</p>
+      <dl class="lines facts"><div><dt>자본금</dt><dd>${won(c.fund)}</dd></div>${board ? `<div><dt>임원진</dt><dd>${board}</dd></div>` : ''}</dl>`;
     return;
   }
   const isPpt = detail.pane === 'ppt';
@@ -377,7 +447,6 @@ function refreshDetail() {
   button.disabled = !!q.error || detail.busy || !state.online;
   button.className = `btn wide go ${buy ? 'buy' : 'sell'}`;
   button.textContent = detail.busy ? '처리 중' : detail.confirm ? `${num(qty)}주 ${word} 체결` : `${word}하기`;
-  $('[data-act="order-back"]', el).hidden = !detail.confirm || detail.busy;
 }
 
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -462,10 +531,8 @@ const ACTIONS = {
   async logout() { stopLive(); await backend.signOut(); },
   settings: openSettings,
   dismiss() { state.dismissed = state.settings.notice.at; refresh(); },
-  async 'copy-uid'() { await navigator.clipboard.writeText(state.user.uid); toast('UID를 복사했습니다.', 'success'); },
   'cancel-join': () => run({ [`joinRequests/${state.user.uid}`]: null }),
   order,
-  'order-back'() { detail.confirm = false; refreshDetail(); },
   max() {
     const s = state.stocks[detail.sid];
     const n = detail.type === 'buy' ? Math.floor(state.account.balance / s.price) : state.account.portfolio?.[s.id]?.qty || 0;
@@ -477,7 +544,8 @@ const ACTIONS = {
   async 'submit-card'() {
     const sid = myStockId();
     if (!sid || !state.card) return;
-    if (await run({ [`ceo/decisions/${sid}`]: { cardId: state.card, uid: state.user.uid, at: backend.ts } }, '경영 전략을 제출했습니다.')) state.card = null;
+    const day = today();
+    if (await run({ [`ceo/votes/${dayKey(day)}/${sid}/${state.user.uid}`]: { cardId: state.card, day, at: backend.ts } }, '투표했습니다. 집계 전까지 바꿀 수 있습니다.')) state.card = null;
     refresh();
   },
 };
@@ -537,3 +605,9 @@ addEventListener('resize', () => {
   detail.chartKey = '';
   drawChart(state.stocks[detail.sid]);
 });
+
+// 자정이 지나면 새 카드로 바꾼다.
+let shownDay = today();
+setInterval(() => {
+  if (screen === 'main' && shownDay !== today()) { shownDay = today(); state.card = null; refresh(); }
+}, 15000);

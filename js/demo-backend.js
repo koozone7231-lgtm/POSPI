@@ -1,8 +1,10 @@
 // ?demo 로 열었을 때 쓰는 체험용 백엔드. 이 탭의 메모리에만 저장되고 새로고침하면 사라진다.
 import { SAMPLE_STOCKS, DEFAULT_SETTINGS } from './market.js';
 import { DEFAULT_BALANCE } from './config.js';
+import { dayOf, dayKey, offerOf } from './company.js';
 
 const now = Date.now();
+const today = dayOf(now);
 const TS = { '.sv': 'timestamp' };
 let seq = 0;
 const key = () => `k${String(++seq).padStart(8, '0')}`;
@@ -51,8 +53,12 @@ let tree = {
     [key()]: { at: now - 5000000, sid: 'ST_006', rate: 14, message: '대기업 기술 제휴 전략으로 주가가 올랐습니다.' },
     [key()]: { at: now - 1500000, sid: 'ST_002', rate: 17, message: '신기술 R&D 투자 성과가 시장에 반영됐습니다.' },
   },
-  settings: { ...structuredClone(DEFAULT_SETTINGS), ceo: { enabled: true, round: 2 }, notice: { title: '오늘 종가 기준 상위 3명을 발표합니다', content: '6교시가 끝나면 시장이 마감됩니다.', at: now - 900000 } },
-  ceo: { assignments: { ST_007: 'demo-student', ST_002: 'u1' }, decisions: {} },
+  settings: { ...structuredClone(DEFAULT_SETTINGS), ceo: { enabled: true }, notice: { title: '오늘 종가 기준 상위 3명을 발표합니다', content: '6교시가 끝나면 시장이 마감됩니다.', at: now - 900000 } },
+  ceo: {
+    board: { ST_007: { 'demo-student': true, u0: true, u3: true }, ST_002: { u1: true, u4: true } },
+    votes: { [dayKey(today)]: { ST_007: { u0: { cardId: offerOf('ST_007', today)[0].id, day: today, at: now }, u3: { cardId: offerOf('ST_007', today)[2].id, day: today, at: now } } } },
+    results: { [dayKey(today - 1)]: { ST_007: { cardId: 'SNS', ok: false, rate: -4.2, cardRate: -4.4, evalRate: 0.2, scores: { brand: -6 }, money: -300000, votes: 2, message: '챌린지가 놀림거리가 됐습니다.', at: now - 70000000 } }, [dayKey(today - 2)]: { ST_007: { cardId: 'PARTNER', ok: true, rate: 7.5, cardRate: 6.8, evalRate: 0.7, scores: { trust: 6, brand: 4 }, money: 0, votes: 3, message: '대기업과 공동 사업 계약을 맺었습니다.', at: now - 150000000 } } },
+  },
 };
 
 const parts = (p) => p.split('/').filter(Boolean);
@@ -73,9 +79,10 @@ let authCb;
 export const backend = {
   mode: 'demo',
   ts: TS,
+  now: () => Date.now(),
   onAuth(cb) { authCb = cb; queueMicrotask(() => cb(null)); return () => {}; },
   async signIn({ as = 'student' } = {}) {
-    authCb({ student: { uid: 'demo-student', email: 'demo@gclass.ice.go.kr', name: '김데모' }, teacher: { uid: 'demo-teacher', email: 'teacher@example.com', name: '데모 선생님' }, guest: { uid: `guest${Date.now()}`, email: 'new@gclass.ice.go.kr', name: '새 학생' } }[as]);
+    authCb({ student: { uid: 'demo-student', email: 'demo@gclass.ice.go.kr', name: '김데모' }, teacher: { uid: 'demo-teacher', email: 'teacher@gclass.ice.go.kr', name: '데모 선생님' }, guest: { uid: `guest${Date.now()}`, email: 'new@gclass.ice.go.kr', name: '새 학생' } }[as]);
   },
   async signOut() { authCb(null); },
   on(path, cb, { limit } = {}) {

@@ -1,7 +1,8 @@
 // 관리자 화면. 실제 쓰기 권한은 database.rules.json 이 서버에서 검사한다.
-import { state, backend, run, refresh } from './app.js';
+import { state, backend, run, refresh, today } from './app.js';
 import { DEFAULT_BALANCE } from './config.js';
-import { CARDS, DEFAULT_CEO, SAMPLE_STOCKS, assetsOf } from './market.js';
+import { SAMPLE_STOCKS, assetsOf } from './market.js';
+import { DEFAULT_COMPANY, ASPECTS, evaluate, offerOf, winnerOf, play, dayKey } from './company.js';
 import { $, $$, esc, won, time, setHTML, icon, toast, ask, openDialog, safeUrl } from './ui.js';
 
 const SECTIONS = [['students', '학생'], ['stocks', '종목'], ['market', '시장 운영'], ['ceo', '경영 모드'], ['notice', '공지']];
@@ -15,11 +16,16 @@ const idOf = (uid) => state.profiles[uid]?.studentId || '';
 const sortedUids = () => Object.keys(state.accounts).sort((a, b) => idOf(a).localeCompare(idOf(b), 'ko', { numeric: true }));
 const options = (selected) => state.settings.categories.map((c) => `<option ${c === selected ? 'selected' : ''}>${esc(c)}</option>`).join('');
 
+const SCORED = Object.keys(ASPECTS).filter((k) => k !== 'finance');
+const companyOf = (s) => ({ ...DEFAULT_COMPANY, ...s?.ceo });
+const companyFrom = (v) => Object.fromEntries(['fund', ...SCORED].map((k) => [k, Number(v[k])]));
 const stockFields = (s = {}) => `<div class="grid2">
   <label class="field"><span>기업명</span><input name="name" required maxlength="30" value="${esc(s.name)}"></label>
   <label class="field"><span>카테고리</span><select name="category">${options(s.category)}</select></label>
   <label class="field"><span>${s.id ? '현재 주가' : '상장가'} (원)</span><input name="price" type="number" min="1" step="1" required value="${esc(s.price)}"></label>
+  <label class="field"><span>자본금 (원)</span><input name="fund" type="number" min="0" step="1" required value="${esc(s.ceo?.fund ?? DEFAULT_COMPANY.fund)}"></label>
   <label class="field"><span>포스터 이미지 주소</span><input name="poster" type="url" placeholder="https://" value="${esc(s.poster)}"></label></div>
+  <fieldset class="scores-in"><legend>기업 평가 (0~100점, 50점이 보통)</legend>${SCORED.map((k) => `<label class="field"><span>${ASPECTS[k]}</span><input name="${k}" type="number" min="0" max="100" step="1" required value="${esc(companyOf(s)[k])}"></label>`).join('')}<p class="muted">재무 점수는 자본금으로 자동 계산합니다.</p></fieldset>
   <label class="field"><span>발표 자료 이미지 주소 (한 줄에 하나)</span><textarea name="slides" rows="2">${esc(Object.values(s.slides || {}).join('\n'))}</textarea></label>
   <label class="field"><span>기업 소개</span><textarea name="desc" rows="3">${esc(s.desc)}</textarea></label>`;
 
@@ -41,7 +47,7 @@ const FRAMES = {
     <section class="panel"><h2>기록 정리와 초기화</h2><div>
       <div class="row"><div><b>주가 기록과 시장 소식 삭제</b><p class="muted">현재 주가가 새 시작가가 됩니다.</p></div><button class="btn" data-admin="cleanup">삭제</button></div>
       <div class="row"><div><b>학급 전체 자산 초기화</b><p class="muted">모든 학생의 현금, 보유 주식, 거래 내역을 처음으로 되돌립니다.</p></div><button class="btn danger" data-admin="reset-all">초기화</button></div></div></section>`,
-  ceo: () => '<section class="panel" data-slot="ceo-top"></section><section class="panel"><h2>CEO 배정</h2><div data-slot="ceo-list"></div></section>',
+  ceo: () => '<section class="panel" data-slot="ceo-top"></section><section class="panel"><h2>임원진</h2><p class="muted">한 기업에 여러 명을 임명할 수 있습니다. 한 학생은 한 기업만 맡습니다.</p><div data-slot="ceo-list"></div></section>',
   notice: () => `<section class="panel"><h2>학급 공지</h2><form data-form="notice">
     <label class="field"><span>제목</span><input name="title" required maxlength="60" value="${esc(state.settings.notice?.title)}"></label>
     <label class="field"><span>내용</span><textarea name="content" rows="3" maxlength="300">${esc(state.settings.notice?.content)}</textarea></label>
@@ -89,18 +95,26 @@ const SLOTS = {
     const m = state.settings.market;
     slot('market', `<h2>시장 상태</h2><div>
       <div class="row"><div><b>개장과 마감</b><p class="muted">마감하면 학생들이 거래할 수 없습니다.</p></div><div class="seg"><button data-admin="status" data-v="open" aria-selected="${m.status === 'open'}">개장</button><button data-admin="status" data-v="closed" aria-selected="${m.status !== 'open'}">마감</button></div></div>
-      <div class="row"><div><b>실시간 주가 변동</b><p class="muted">10초마다 모든 주가가 최대 0.4% 움직입니다. ${m.live && !liveTimer ? '다른 기기에서 실행 중입니다.' : '켠 기기에서 이 페이지를 열어 두어야 합니다.'}</p></div><button class="btn ${m.live ? '' : 'primary'}" data-admin="live">${m.live ? '끄기' : '켜기'}</button></div></div>`);
+      <div class="row"><div><b>실시간 주가 변동</b><p class="muted">10초마다 모든 주가가 0.4% 안팎으로 움직이고, 평가가 좋은 기업일수록 조금 더 잘 오릅니다. ${m.live && !liveTimer ? '다른 기기에서 실행 중입니다.' : '켠 기기에서 이 페이지를 열어 두어야 합니다.'}</p></div><button class="btn ${m.live ? '' : 'primary'}" data-admin="live">${m.live ? '끄기' : '켜기'}</button></div></div>`);
   },
 
   ceo() {
-    const c = state.settings.ceo;
-    const assigned = Object.keys(state.ceo.assignments).filter((sid) => state.stocks[sid]);
-    const sent = assigned.filter((sid) => state.ceo.decisions[sid]);
-    slot('ceo-top', `<h2>경영 시뮬레이션</h2><div>
-      <div class="row"><div><b>경영 모드</b><p class="muted">켜면 배정된 학생에게 경영실 메뉴가 나타납니다.</p></div><div class="seg"><button data-admin="ceo-on" data-v="1" aria-selected="${c.enabled}">켜기</button><button data-admin="ceo-on" data-v="" aria-selected="${!c.enabled}">끄기</button></div></div>
-      <div class="row"><div><b>${c.round}일차 집계</b><p class="muted">CEO ${assigned.length}명 중 ${sent.length}명이 제출했습니다. 제출한 기업의 주가가 10~19% 오르고 소식이 발표됩니다.</p></div><button class="btn primary" data-admin="round" ${sent.length ? '' : 'disabled'}>집계하고 반영</button></div></div>`);
-    slot('ceo-list', Object.values(state.stocks).map((s) => `<div class="row"><label for="ceo-${esc(s.id)}"><b>${esc(s.name)}</b></label><select id="ceo-${esc(s.id)}" data-change="assign" data-sid="${esc(s.id)}"><option value="">배정 안 함</option>${sortedUids().map((u) => `<option value="${esc(u)}" ${state.ceo.assignments[s.id] === u ? 'selected' : ''}>${esc(idOf(u))} ${esc(personName(u))}</option>`).join('')}</select></div>`).join('')
-      || '<p class="muted">먼저 종목을 상장하세요.</p>');
+    const on = state.settings.ceo.enabled;
+    const key = dayKey(today());
+    const sids = Object.keys(state.stocks).filter((sid) => Object.keys(state.board[sid] || {}).length);
+    const voted = sids.filter((sid) => state.votes[key]?.[sid]);
+    slot('ceo-top', `<h2>경영 모드</h2><div>
+      <div class="row"><div><b>경영 모드</b><p class="muted">켜면 임원으로 임명된 학생에게 경영실 메뉴가 나타납니다.</p></div><div class="seg"><button data-admin="ceo-on" data-v="1" aria-selected="${on}">켜기</button><button data-admin="ceo-on" data-v="" aria-selected="${!on}">끄기</button></div></div>
+      <div class="row"><div><b>오늘 투표 집계</b><p class="muted">투표가 들어온 기업 ${voted.length}곳의 결정을 실행합니다. 집계한 기업은 오늘 다시 투표할 수 없습니다. 집계하지 않은 투표는 다음 날 관리자가 접속할 때 자동으로 실행됩니다.</p></div><button class="btn primary" data-admin="settle" ${on && voted.length ? '' : 'disabled'}>집계하고 실행</button></div></div>`);
+    const free = sortedUids().filter((u) => !Object.values(state.board).some((b) => b[u]));
+    slot('ceo-list', Object.values(state.stocks).map((s) => {
+      const members = Object.keys(state.board[s.id] || {});
+      const votes = state.votes[key]?.[s.id] || {};
+      const info = !members.length ? '임원 없음' : state.results[key]?.[s.id] ? '오늘 집계 완료' : `${members.length}명 중 ${members.filter((u) => votes[u]).length}명 투표`;
+      return `<div class="row board"><div><b>${esc(s.name)}</b><p class="muted">평가 ${evaluate(companyOf(s)).total}점, 자본금 ${won(companyOf(s).fund)}, ${info}</p>
+        ${members.length ? `<div class="tags">${members.map((u) => `<span class="tag">${esc(personName(u))}<button data-admin="board-out" data-sid="${esc(s.id)}" data-uid="${esc(u)}" aria-label="${esc(personName(u))} 임원 해임">${icon('close')}</button></span>`).join('')}</div>` : ''}</div>
+        <select data-change="board-in" data-sid="${esc(s.id)}" aria-label="${esc(s.name)} 임원 추가" ${free.length ? '' : 'disabled'}><option value="">${free.length ? '임원 추가' : '추가할 학생 없음'}</option>${free.map((u) => `<option value="${esc(u)}">${esc(idOf(u))} ${esc(personName(u))}</option>`).join('')}</select></div>`;
+    }).join('') || '<p class="muted">먼저 종목을 상장하세요.</p>');
   },
 };
 export const refreshAdmin = () => SLOTS[section]?.();
@@ -163,9 +177,7 @@ const DO = {
     const { uid } = b.dataset;
     if (!await ask({ title: `${personName(uid)} 학생 계정을 삭제할까요?`, message: '자산과 거래 내역이 모두 지워지며 되돌릴 수 없습니다.', ok: '삭제', danger: true })) return;
     const out = Object.fromEntries(['accounts', 'profiles', 'transactions', 'nicknameRequests'].map((k) => [`${k}/${uid}`, null]));
-    Object.entries(state.ceo.assignments).forEach(([sid, u]) => {
-      if (u === uid) { out[`ceo/assignments/${sid}`] = null; out[`ceo/decisions/${sid}`] = null; }
-    });
+    Object.assign(out, leaveBoards(uid));
     await run(out, '계정을 삭제했습니다.');
   },
 
@@ -183,13 +195,13 @@ const DO = {
   },
   edit(b) {
     const s = state.stocks[b.dataset.sid];
-    openDialog(`<form class="ask" data-form="edit-stock"><h2>종목 수정</h2><input type="hidden" name="id" value="${esc(s.id)}"><input type="hidden" name="was" value="${esc(s.price)}">${stockFields(s)}
+    openDialog(`<form class="ask" data-form="edit-stock"><h2>종목 수정</h2><input type="hidden" name="id" value="${esc(s.id)}"><input type="hidden" name="was" value="${esc(s.price)}"><input type="hidden" name="wasCompany" value="${esc(JSON.stringify(companyFrom(companyOf(s))))}">${stockFields(s)}
       <div class="actions"><button type="button" class="btn" data-close>취소</button><button class="btn primary">저장</button></div></form>`, { className: 'medium' });
   },
   async delist(b) {
     const s = state.stocks[b.dataset.sid];
     if (!await ask({ title: `${s.name} 종목을 상장 폐지할까요?`, message: '이 주식을 가진 학생은 보유분의 가치를 잃습니다. 되돌릴 수 없습니다.', ok: '상장 폐지', danger: true })) return;
-    const out = Object.fromEntries(['stocks', 'history', 'ceo/assignments', 'ceo/decisions'].map((k) => [`${k}/${s.id}`, null]));
+    const out = Object.fromEntries(['stocks', 'history', 'ceo/board'].map((k) => [`${k}/${s.id}`, null]));
     Object.entries(state.accounts).forEach(([uid, a]) => { if (a.portfolio?.[s.id]) out[`accounts/${uid}/portfolio/${s.id}`] = null; });
     await run(out, `${s.name} 종목을 상장 폐지했습니다.`);
   },
@@ -235,24 +247,13 @@ const DO = {
   },
 
   'ceo-on': (b) => run({ 'settings/ceo/enabled': !!b.dataset.v }, b.dataset.v ? '경영 모드를 켰습니다.' : '경영 모드를 껐습니다.'),
-  async round() {
-    const { round } = state.settings.ceo;
-    if (!await ask({ title: `${round}일차를 집계할까요?`, message: '제출된 전략이 주가에 반영되고 다음 날로 넘어갑니다.', ok: '집계' })) return;
-    const out = { 'settings/ceo/round': round + 1, 'ceo/decisions': null };
-    Object.entries(state.ceo.decisions).forEach(([sid, d]) => {
-      const s = state.stocks[sid];
-      const card = CARDS.find((c) => c.id === d.cardId);
-      if (!s || !card) return;
-      const m = { ...DEFAULT_CEO, ...s.ceo };
-      m.fund -= card.cost;
-      if (card.stat) m[card.stat] += 20;
-      const rate = 10 + Math.floor(Math.random() * 10);
-      out[`stocks/${sid}/ceo`] = m;
-      setPrice(out, sid, Math.floor(s.price * (1 + rate / 100)));
-      out[`news/${backend.newKey('news')}`] = { at: backend.ts, sid, rate, message: `CEO ${state.accounts[d.uid]?.nickname || ''}의 '${card.title}' 전략이 시장에 반영됐습니다.` };
-    });
-    await run(out, `${round}일차 결과를 반영했습니다.`);
+  async settle() {
+    if (!await ask({ title: '오늘 투표를 집계할까요?', message: '결정이 바로 실행되어 주가와 자본금이 바뀝니다. 되돌릴 수 없습니다.', ok: '집계' })) return;
+    const n = await settleDay(today());
+    if (n) toast(`기업 ${n}곳의 결정을 실행했습니다.`, 'success');
+    else toast('실행할 수 있는 투표가 없습니다.');
   },
+  'board-out': (b) => run(leaveBoards(b.dataset.uid), `${personName(b.dataset.uid)} 학생을 해임했습니다.`),
 
   async 'clear-notice'() {
     if (await run({ 'settings/notice': null }, '공지를 내렸습니다.')) $$('[data-form="notice"] input, [data-form="notice"] textarea').forEach((i) => { i.value = ''; });
@@ -260,17 +261,70 @@ const DO = {
 };
 export const adminAction = (b) => DO[b.dataset.admin]?.(b);
 
-export function adminChange(el) {
-  if (el.dataset.change !== 'assign') return;
-  const { sid } = el.dataset;
-  const uid = el.value;
-  const out = { [`ceo/assignments/${sid}`]: uid || null, [`ceo/decisions/${sid}`]: null };
-  // 한 학생은 한 기업만 맡는다.
-  Object.entries(state.ceo.assignments).forEach(([s, u]) => {
-    if (uid && u === uid && s !== sid) { out[`ceo/assignments/${s}`] = null; out[`ceo/decisions/${s}`] = null; }
+/** 한 학생의 임원 자격과 오늘 투표를 지우는 변경 */
+function leaveBoards(uid) {
+  const out = {};
+  const key = dayKey(today());
+  Object.keys(state.board).filter((sid) => state.board[sid][uid]).forEach((sid) => {
+    out[`ceo/board/${sid}/${uid}`] = null;
+    if (state.votes[key]?.[sid]?.[uid]) out[`ceo/votes/${key}/${sid}/${uid}`] = null;
   });
+  return out;
+}
+
+export function adminChange(el) {
+  if (el.dataset.change !== 'board-in' || !el.value) return;
+  const uid = el.value;
+  const { sid } = el.dataset;
   el.blur();
-  run(out, uid ? `${personName(uid)} 학생을 CEO로 배정했습니다.` : '배정을 해제했습니다.');
+  run({ ...leaveBoards(uid), [`ceo/board/${sid}/${uid}`]: true }, `${personName(uid)} 학생을 ${state.stocks[sid].name} 임원으로 임명했습니다.`);
+}
+
+/* ---------- 투표 집계 ---------- */
+const settling = new Set();
+
+/** 하루치 투표를 실행한다. 결과 기록은 한 번만 쓸 수 있어 두 기기가 동시에 집계해도 한 번만 반영된다. */
+async function settleDay(day) {
+  const key = dayKey(day);
+  let count = 0;
+  for (const [sid, votes] of Object.entries(state.votes[key] || {})) {
+    const s = state.stocks[sid];
+    const id = `${key}/${sid}`;
+    if (settling.has(id)) continue;
+    settling.add(id);
+    const company = companyOf(s);
+    const win = s && !state.results[key]?.[sid] && winnerOf({ votes, members: state.board[sid], offer: offerOf(sid, day), fund: company.fund });
+    const out = { [`ceo/votes/${id}`]: null };
+    if (win) {
+      const r = play(win.card, company, s.price);
+      out[`ceo/results/${id}`] = { cardId: win.card.id, ok: r.ok, rate: r.rate, cardRate: r.cardRate, evalRate: r.evalRate, scores: r.scores, money: r.company.fund - company.fund, votes: win.votes, message: r.message, at: backend.ts };
+      out[`stocks/${sid}/ceo`] = r.company;
+      out[`news/${backend.newKey('news')}`] = { at: backend.ts, sid, rate: r.rate, message: `${win.card.title}: ${r.message}` };
+      setPrice(out, sid, r.price);
+    }
+    try {
+      await backend.update(out);
+      if (win) count += 1;
+    } catch (e) {
+      console.warn(`집계하지 못함: ${id}`, e);
+    }
+    settling.delete(id);
+  }
+  return count;
+}
+
+/** 어제까지 집계하지 않은 투표를 관리자가 접속했을 때 실행한다. */
+let settlingPast = false;
+export async function settlePastDays() {
+  if (settlingPast || !state.votesLoaded || !state.stocksLoaded || !state.settingsLoaded || !state.settings.ceo.enabled || !state.online) return;
+  const days = Object.keys(state.votes).map((k) => Number(k.slice(1))).filter((d) => d < today()).sort((a, b) => a - b);
+  if (!days.length) return;
+  settlingPast = true;
+  let n = 0;
+  for (const d of days) n += await settleDay(d);
+  if (n) toast(`지난 투표 ${n}건을 실행했습니다.`, 'success');
+  // 실패한 투표가 남아 있으면 잠시 뒤 다시 시도한다.
+  setTimeout(() => { settlingPast = false; refresh(); }, 5000);
 }
 
 const stockFrom = (v) => ({
@@ -289,12 +343,14 @@ const SUBMIT = {
   async 'add-stock'(v, form) {
     const price = Number(v.price);
     const out = {};
-    listStock(out, `ST_${Date.now().toString(36).toUpperCase()}`, { ...stockFrom(v), price, openPrice: price });
+    listStock(out, `ST_${Date.now().toString(36).toUpperCase()}`, { ...stockFrom(v), price, openPrice: price, ceo: companyFrom(v) });
     if (await run(out, `${v.name} 종목을 상장했습니다.`)) form.reset();
   },
   async 'edit-stock'(v, form) {
     const out = Object.fromEntries(Object.entries(stockFrom(v)).map(([k, x]) => [`stocks/${v.id}/${k}`, x]));
     // 창을 열어 둔 사이 주가가 움직였을 수 있으므로, 직접 고친 경우에만 주가를 덮어쓴다.
+    const was = JSON.parse(v.wasCompany);
+    Object.entries(companyFrom(v)).forEach(([k, x]) => { if (x !== was[k]) out[`stocks/${v.id}/ceo/${k}`] = x; });
     if (v.price !== v.was) setPrice(out, v.id, Number(v.price));
     if (await run(out, '종목 정보를 저장했습니다.')) form.closest('dialog').close();
   },
@@ -320,12 +376,12 @@ const SUBMIT = {
 };
 export const adminSubmit = (kind, v, form) => SUBMIT[kind]?.(v, form);
 
-/* 실시간 변동: 켠 관리자의 브라우저가 실행한다. 연결이 끊기면 서버가 자동으로 끈다. */
+/* 실시간 변동: 평가가 좋은 기업은 조금 더 자주 오른다. 켠 관리자의 브라우저가 실행한다. 연결이 끊기면 서버가 자동으로 끈다. */
 function tick() {
   const m = state.settings.market;
   if (!m.live) { clearInterval(liveTimer); liveTimer = null; refresh(); return; }
   if (m.status !== 'open' || !state.online) return;
-  const move = (s) => Math.max(1, Math.round(s.price * (1 + (Math.random() * 2 - 1) * LIVE_RANGE)));
+  const move = (s) => Math.max(1, Math.round(s.price * (1 + (Math.random() * 2 - 1 + (evaluate(companyOf(s)).total - 50) / 250) * LIVE_RANGE)));
   backend.update(allPrices(move)).catch(console.error);
 }
 export function stopLive() {

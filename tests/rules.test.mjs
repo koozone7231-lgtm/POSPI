@@ -3,20 +3,22 @@ import test, { before, beforeEach, after } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { ref, get, set, update, serverTimestamp } from 'firebase/database';
+import { dayOf, dayKey } from '../js/company.js';
 import { tradeChanges, SAMPLE_STOCKS, DEFAULT_SETTINGS } from '../js/market.js';
 
 let env;
+const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9100').split(':');
 let n = 0;
 const newKey = () => `k${++n}`;
 const ts = serverTimestamp();
 const school = { email: 's1@gclass.ice.go.kr', email_verified: true };
-const dbOf = (uid, token) => (uid ? env.authenticatedContext(uid, token) : env.unauthenticatedContext()).database();
+const dbOf = (uid, token = school) => (uid ? env.authenticatedContext(uid, token) : env.unauthenticatedContext()).database();
 const s1 = { nickname: '학생1', balance: 1000000, initialBalance: 1000000, portfolio: { ST_002: { qty: 10, invested: 120000 } } };
 
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-pospi',
-    database: { host: '127.0.0.1', port: 9100, rules: readFileSync(new URL('../database.rules.json', import.meta.url), 'utf8') },
+    database: { host, port: Number(port), rules: readFileSync(new URL('../database.rules.json', import.meta.url), 'utf8') },
   });
 });
 after(() => env.cleanup());
@@ -26,7 +28,7 @@ beforeEach(() => env.withSecurityRulesDisabled((c) => set(ref(c.database(), 'pos
   profiles: { s1: { name: '가', studentId: '1', email: 'a' } },
   stocks: SAMPLE_STOCKS,
   settings: DEFAULT_SETTINGS,
-  ceo: { assignments: { ST_001: 's1' } },
+  ceo: { board: { ST_001: { s1: true, s3: true }, ST_002: { s2: true } } },
 })));
 
 const trade = (type, qty, { sid = 'ST_001', uid = 's1', account = s1, market = DEFAULT_SETTINGS.market } = {}) =>
@@ -100,10 +102,44 @@ test('관리자 권한과 개인정보는 보호된다', async () => {
   await assertSucceeds(get(ref(dbOf('teacher'), 'pospi/profiles')));
   await assertSucceeds(get(ref(dbOf('s2'), 'pospi/accounts')));
 });
-test('경영 카드는 배정된 CEO만, 켜져 있을 때만 낼 수 있다', async () => {
-  const d = (uid) => ({ cardId: 'CARD_RD', uid, at: ts });
-  await assertFails(set(ref(dbOf('s1'), 'pospi/ceo/decisions/ST_001'), d('s1')));
+test('학교 계정이 아니면 가입자나 관리자로 등록돼 있어도 막힌다', async () => {
+  for (const token of [{ email: 'x@gmail.com', email_verified: true }, { email: 's1@gclass.ice.go.kr', email_verified: false }, { email: 'a@gclass.ice.go.kr.evil.com', email_verified: true }]) {
+    await assertFails(get(ref(dbOf('s1', token), 'pospi/stocks')));
+    await assertFails(update(ref(dbOf('s1', token), 'pospi'), trade('buy', 1)));
+    await assertFails(get(ref(dbOf('teacher', token), 'pospi/profiles')));
+    await assertFails(set(ref(dbOf('teacher', token), 'pospi/stocks/ST_001/price'), 1));
+  }
+});
+
+const day = dayOf(Date.now());
+const key = dayKey(day);
+const vote = (uid, sid = 'ST_001', d = day, as = uid) => set(ref(dbOf(uid), `pospi/ceo/votes/${dayKey(d)}/${sid}/${as}`), { cardId: 'AD', day: d, at: ts });
+test('임원은 켜져 있을 때 자기 회사의 오늘 안건에만 본인 표를 낸다', async () => {
+  await adminSet('settings/ceo/enabled', false);
+  await assertFails(vote('s1'));
   await adminSet('settings/ceo/enabled', true);
-  await assertSucceeds(set(ref(dbOf('s1'), 'pospi/ceo/decisions/ST_001'), d('s1')));
-  await assertFails(set(ref(dbOf('s2'), 'pospi/ceo/decisions/ST_001'), d('s2')));
+  await assertSucceeds(vote('s1'));
+  await assertSucceeds(vote('s1'));
+  await assertSucceeds(vote('s3'));
+  await assertFails(vote('s2'));
+  await assertFails(vote('s1', 'ST_001', day, 's3'));
+  await assertFails(vote('s1', 'ST_001', day - 1));
+  await assertFails(vote('s1', 'ST_001', day + 1));
+  await assertSucceeds(get(ref(dbOf('s3'), `pospi/ceo/votes/${key}/ST_001`)));
+  await assertFails(get(ref(dbOf('s2'), `pospi/ceo/votes/${key}/ST_001`)));
+});
+test('집계는 관리자만, 기업마다 하루 한 번만 하고 그 뒤에는 투표할 수 없다', async () => {
+  await adminSet('settings/ceo/enabled', true);
+  await assertSucceeds(vote('s1'));
+  const result = { [`ceo/votes/${key}/ST_001`]: null, [`ceo/results/${key}/ST_001`]: { cardId: 'AD', ok: false, rate: -5, at: ts }, 'stocks/ST_001/price': 4750, 'stocks/ST_001/ceo': { tech: 50, brand: 47, fund: 1 } };
+  await assertFails(send(result));
+  await assertSucceeds(send(result, 'teacher'));
+  await assertFails(send({ ...result, 'stocks/ST_001/price': 4000 }, 'teacher'));
+  await assertFails(vote('s3'));
+  await assertSucceeds(get(ref(dbOf('s2'), 'pospi/ceo/results')));
+});
+test('임원진과 자본금은 관리자만 바꾼다', async () => {
+  await assertFails(set(ref(dbOf('s1'), 'pospi/ceo/board/ST_002/s1'), true));
+  await assertFails(set(ref(dbOf('s1'), 'pospi/stocks/ST_001/ceo/fund'), 9e9));
+  await assertSucceeds(set(ref(dbOf('teacher'), 'pospi/ceo/board/ST_002/s1'), true));
 });

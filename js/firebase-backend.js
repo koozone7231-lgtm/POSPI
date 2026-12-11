@@ -7,7 +7,7 @@ import {
 import {
   getDatabase, connectDatabaseEmulator, ref, onValue, query, limitToLast, orderByKey, update, push, serverTimestamp, onDisconnect,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-database.js';
-import { firebaseConfig, ROOT } from './config.js';
+import { firebaseConfig, ALLOWED_DOMAIN, ROOT } from './config.js';
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -17,11 +17,15 @@ if (location.hostname === 'localhost' && new URLSearchParams(location.search).ha
   connectAuthEmulator(auth, 'http://127.0.0.1:9199');
   connectDatabaseEmulator(db, '127.0.0.1', 9100);
 }
+let offset = 0;
+onValue(ref(db, '.info/serverTimeOffset'), (s) => { offset = s.val() || 0; });
 const at = (path) => ref(db, `${ROOT}/${path}`);
 
 export const backend = {
   mode: 'firebase',
   ts: serverTimestamp(),
+  /** 기기 시계가 틀려도 맞는 서버 시각 */
+  now: () => Date.now() + offset,
 
   onAuth(cb) {
     return onAuthStateChanged(auth, (u) => cb(u && {
@@ -33,7 +37,7 @@ export const backend = {
     // 팝업은 클릭 직후에 열려야 하므로 지속성 설정을 기다린 뒤 바로 호출한다.
     await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
     const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
+    provider.setCustomParameters({ prompt: 'select_account', hd: ALLOWED_DOMAIN });
     await signInWithPopup(auth, provider);
   },
 

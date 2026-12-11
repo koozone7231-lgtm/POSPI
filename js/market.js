@@ -2,19 +2,9 @@
 
 export const DEFAULT_SETTINGS = {
   market: { status: 'open', sellFeePercent: 0, tradeImpact: 0.4, live: false },
-  ceo: { enabled: false, round: 1 },
+  ceo: { enabled: false },
   categories: ['IT/기술', '환경/에너지', '교육/문화', '기타'],
 };
-
-export const CARDS = [
-  { id: 'CARD_HIRE', icon: 'users', title: '인재·개발자 대규모 채용', desc: '최고급 개발자와 유능한 인재를 적극 영입합니다.', cost: 1000000, stat: 'tech', effect: '기술력 +20' },
-  { id: 'CARD_RD', icon: 'flask', title: '신기술 R&D 투자', desc: '차세대 핵심 기술 연구개발에 집중 투자합니다.', cost: 1500000, stat: 'tech', effect: '기술력 +20' },
-  { id: 'CARD_MARKETING', icon: 'megaphone', title: '글로벌 마케팅', desc: 'TV 광고와 SNS 캠페인으로 브랜드를 알립니다.', cost: 800000, stat: 'brand', effect: '브랜드 인지도 +20' },
-  { id: 'CARD_PARTNER', icon: 'link', title: '대기업 기술 제휴', desc: '업계 선두 기업과 파트너십을 추진합니다.', cost: 500000, stat: 'brand', effect: '브랜드 인지도 +20' },
-  { id: 'CARD_RESTRUCTURE', icon: 'scissors', title: '비용 절감·구조조정', desc: '불필요한 지출을 줄이고 유보금을 확보합니다.', cost: -500000, stat: null, effect: '유보금 +500,000원' },
-];
-
-export const DEFAULT_CEO = { tech: 50, brand: 50, fund: 5000000 };
 
 const sample = (name, category, price, desc) => ({ name, category, price, openPrice: price, desc });
 export const SAMPLE_STOCKS = {

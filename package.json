@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node tests/serve.mjs",
-    "test": "firebase emulators:exec --only database --project demo-pospi \"node --test tests/rules.test.mjs\"",
+    "test": "firebase emulators:exec --only database --project demo-pospi \"node --test tests/company.test.mjs tests/rules.test.mjs\"",
     "deploy:rules": "firebase deploy --only database"
   },
   "devDependencies": {
