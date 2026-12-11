@@ -143,7 +143,7 @@ function draw() {
 
 const gate = (inner) => `<main class="gate">
   <section class="gate-hero">
-    <div class="brand">${mark}<span>POSPI</span></div>
+    <div class="brand">${mark}<span>POSPI103</span></div>
     <div><h1>우리 반 스타트업에<br>투자하세요</h1><p>친구들이 만든 회사의 가치를 읽고 사고파는 실시간 모의 주식 시장</p></div>
     <svg class="hero-line" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 168L38 160 70 172 112 140 150 148 196 112 232 126 270 118 318 78 352 96 398 88 440 52 482 66 530 34 566 42 600 14"/></svg>
   </section>
@@ -178,7 +178,7 @@ const SCREENS = {
     <p>${esc(state.request.studentId)} ${esc(state.request.name)} 학생의 신청이 접수됐습니다. 선생님이 승인하면 이 화면이 자동으로 바뀝니다.</p>
     <button class="btn wide" data-act="cancel-join">신청 내용 고치기</button>${signedIn()}`),
   main: () => `<header class="top"><div class="bar">
-      <button class="brand" data-tab="${state.account ? 'market' : 'admin'}" aria-label="POSPI 첫 화면">${mark}<span>POSPI</span></button>
+      <button class="brand" data-tab="${state.account ? 'market' : 'admin'}" aria-label="POSPI103 첫 화면">${mark}<span>POSPI103</span></button>
       <nav id="nav" aria-label="주 메뉴"></nav>
       <div class="tools"><div id="me"></div>
         ${state.admin ? `<button class="icon-btn" data-tab="admin" title="관리자 (Ctrl+E)" aria-label="관리자">${icon('shield')}</button>` : ''}
