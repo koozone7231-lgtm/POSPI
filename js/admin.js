@@ -1,7 +1,7 @@
 // 관리자 화면. 실제 쓰기 권한은 database.rules.json 이 서버에서 검사한다.
 import { state, backend, run, refresh, today } from './app.js';
 import { DEFAULT_BALANCE } from './config.js';
-import { SAMPLE_STOCKS, assetsOf } from './market.js';
+import { SAMPLE_STOCKS, DEFAULT_PRICE, FOUNDER_SHARES, grantShares, assetsOf } from './market.js';
 import { DEFAULT_COMPANY, ASPECTS, evaluate, offerOf, winnerOf, play, dayKey } from './company.js';
 import { $, $$, esc, won, time, setHTML, icon, toast, ask, openDialog, safeUrl } from './ui.js';
 
@@ -22,7 +22,7 @@ const companyFrom = (v) => Object.fromEntries(['fund', ...SCORED].map((k) => [k,
 const stockFields = (s = {}) => `<div class="grid2">
   <label class="field"><span>기업명</span><input name="name" required maxlength="30" value="${esc(s.name)}"></label>
   <label class="field"><span>카테고리</span><select name="category">${options(s.category)}</select></label>
-  <label class="field"><span>${s.id ? '현재 주가' : '상장가'} (원)</span><input name="price" type="number" min="1" step="1" required value="${esc(s.price)}"></label>
+  <label class="field"><span>${s.id ? '현재 주가' : '상장가'} (원)</span><input name="price" type="number" min="1" step="1" required value="${esc(s.price ?? DEFAULT_PRICE)}"></label>
   <label class="field"><span>자본금 (원)</span><input name="fund" type="number" min="0" step="1" required value="${esc(s.ceo?.fund ?? DEFAULT_COMPANY.fund)}"></label>
   <label class="field"><span>포스터 이미지 주소</span><input name="poster" type="url" placeholder="https://" value="${esc(s.poster)}"></label></div>
   <fieldset class="scores-in"><legend>기업 평가 (0~100점, 50점이 보통)</legend>${SCORED.map((k) => `<label class="field"><span>${ASPECTS[k]}</span><input name="${k}" type="number" min="0" max="100" step="1" required value="${esc(companyOf(s)[k])}"></label>`).join('')}<p class="muted">재무 점수는 자본금으로 자동 계산합니다.</p></fieldset>
@@ -47,7 +47,7 @@ const FRAMES = {
     <section class="panel"><h2>기록 정리와 초기화</h2><div>
       <div class="row"><div><b>주가 기록과 시장 소식 삭제</b><p class="muted">현재 주가가 새 시작가가 됩니다.</p></div><button class="btn" data-admin="cleanup">삭제</button></div>
       <div class="row"><div><b>학급 전체 자산 초기화</b><p class="muted">모든 학생의 현금, 보유 주식, 거래 내역을 처음으로 되돌립니다.</p></div><button class="btn danger" data-admin="reset-all">초기화</button></div></div></section>`,
-  ceo: () => '<section class="panel" data-slot="ceo-top"></section><section class="panel"><h2>임원진</h2><p class="muted">한 기업에 여러 명을 임명할 수 있습니다. 한 학생은 한 기업만 맡습니다.</p><div data-slot="ceo-list"></div></section>',
+  ceo: () => `<section class="panel" data-slot="ceo-top"></section><section class="panel"><h2>임원진</h2><p class="muted">한 기업에 여러 명을 임명할 수 있습니다. 한 학생은 한 기업만 맡습니다. 처음 임명되면 그 회사 주식 ${FOUNDER_SHARES}주를 받습니다.</p><div data-slot="ceo-list"></div></section>`,
   notice: () => `<section class="panel"><h2>학급 공지</h2><form data-form="notice">
     <label class="field"><span>제목</span><input name="title" required maxlength="60" value="${esc(state.settings.notice?.title)}"></label>
     <label class="field"><span>내용</span><textarea name="content" rows="3" maxlength="300">${esc(state.settings.notice?.content)}</textarea></label>
@@ -178,6 +178,7 @@ const DO = {
     if (!await ask({ title: `${personName(uid)} 학생 계정을 삭제할까요?`, message: '자산과 거래 내역이 모두 지워지며 되돌릴 수 없습니다.', ok: '삭제', danger: true })) return;
     const out = Object.fromEntries(['accounts', 'profiles', 'transactions', 'nicknameRequests'].map((k) => [`${k}/${uid}`, null]));
     Object.assign(out, leaveBoards(uid));
+    Object.values(state.stocks).filter((s) => s.founders?.[uid]).forEach((s) => { out[`stocks/${s.id}/founders/${uid}`] = null; });
     await run(out, '계정을 삭제했습니다.');
   },
 
@@ -234,13 +235,16 @@ const DO = {
     await run(out, '기록을 삭제했습니다.');
   },
   async 'reset-all'() {
-    const v = await ask({ title: '학급 전체 자산을 초기화할까요?', message: '모든 학생의 주식과 거래 내역이 지워지며 되돌릴 수 없습니다.', label: '새 시작 투자금 (원)', type: 'number', value: DEFAULT_BALANCE, ok: '초기화', danger: true, attrs: 'min="0" step="1"' });
+    const v = await ask({ title: '학급 전체 자산을 초기화할까요?', message: `모든 학생의 주식과 거래 내역이 지워지며 되돌릴 수 없습니다. 임원은 자기 회사 주식 ${FOUNDER_SHARES}주로 다시 시작합니다.`, label: '새 시작 투자금 (원)', type: 'number', value: DEFAULT_BALANCE, ok: '초기화', danger: true, attrs: 'min="0" step="1"' });
     if (v === null) return;
     const out = {};
     Object.keys(state.accounts).forEach((uid) => {
+      const stock = Object.values(state.stocks).find((s) => state.board[s.id]?.[uid]);
+      const g = stock && grantShares({ initialBalance: Number(v) }, stock);
       out[`accounts/${uid}/balance`] = Number(v);
-      out[`accounts/${uid}/initialBalance`] = Number(v);
-      out[`accounts/${uid}/portfolio`] = null;
+      out[`accounts/${uid}/initialBalance`] = g ? g.initialBalance : Number(v);
+      out[`accounts/${uid}/portfolio`] = g ? { [stock.id]: g.holding } : null;
+      if (g) out[`stocks/${stock.id}/founders/${uid}`] = true;
       out[`transactions/${uid}`] = null;
     });
     await run(out, '학급 전체 자산을 초기화했습니다.');
@@ -277,7 +281,17 @@ export function adminChange(el) {
   const uid = el.value;
   const { sid } = el.dataset;
   el.blur();
-  run({ ...leaveBoards(uid), [`ceo/board/${sid}/${uid}`]: true }, `${personName(uid)} 학생을 ${state.stocks[sid].name} 임원으로 임명했습니다.`);
+  const s = state.stocks[sid];
+  const out = { ...leaveBoards(uid), [`ceo/board/${sid}/${uid}`]: true };
+  // 주식은 회사마다 한 번만 준다. 해임했다가 다시 임명해도 또 주지 않는다.
+  const first = !s.founders?.[uid];
+  if (first) {
+    const g = grantShares(state.accounts[uid], s);
+    out[`accounts/${uid}/portfolio/${sid}`] = g.holding;
+    out[`accounts/${uid}/initialBalance`] = g.initialBalance;
+    out[`stocks/${sid}/founders/${uid}`] = true;
+  }
+  run(out, `${personName(uid)} 학생을 ${s.name} 임원으로 임명했습니다.${first ? ` 주식 ${FOUNDER_SHARES}주를 지급했습니다.` : ''}`);
 }
 
 /* ---------- 투표 집계 ---------- */

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ASPECTS, evaluate, scoresOf, CARDS, DEFAULT_COMPANY, cardOf, chanceOf, dayOf, offerOf, play, winnerOf } from '../js/company.js';
+import { SAMPLE_STOCKS, assetsOf, grantShares } from '../js/market.js';
 
 test('오늘의 카드는 서로 다른 3장이고, 같은 날 같은 기업이면 항상 같다', () => {
   const seen = new Set();
@@ -20,10 +21,10 @@ test('하루는 한국 시각 자정에 바뀐다', () => {
 test('다수결로 정하고 동점은 무작위, 무효표는 세지 않는다', () => {
   const offer = [cardOf('AD'), cardOf('GLOBAL'), cardOf('LAYOFF')];
   const members = { a: true, b: true, c: true };
-  const run = (votes, fund = 5000000, random = () => 0) => winnerOf({ votes, members, offer, fund, random });
+  const run = (votes, fund = 1000000, random = () => 0) => winnerOf({ votes, members, offer, fund, random });
   assert.equal(run({ a: { cardId: 'AD' }, b: { cardId: 'LAYOFF' }, c: { cardId: 'LAYOFF' } }).card.id, 'LAYOFF');
   const tie = { a: { cardId: 'AD' }, b: { cardId: 'GLOBAL' } };
-  assert.notEqual(run(tie).card.id, run(tie, 5000000, () => 0.99).card.id);
+  assert.notEqual(run(tie).card.id, run(tie, 1000000, () => 0.99).card.id);
   assert.equal(run({ a: { cardId: 'SNS' }, x: { cardId: 'AD' } }), null);
   assert.equal(run({ a: { cardId: 'GLOBAL' } }, 100), null);
 });
@@ -42,8 +43,8 @@ test('기업 평가는 다섯 방면이고 주가에 반영된다', () => {
   assert.equal(Object.keys(ASPECTS).length, 5);
   assert.deepEqual(evaluate(DEFAULT_COMPANY), { scores: { tech: 50, brand: 50, people: 50, trust: 50, finance: 50 }, total: 50, effect: 0 });
   assert.deepEqual(scoresOf({ tech: 60, brand: 40, fund: 0 }), { tech: 60, brand: 40, people: 50, trust: 50, finance: 0 });
-  const good = { tech: 90, brand: 90, people: 90, trust: 90, fund: 9000000 };
-  const bad = { tech: 10, brand: 10, people: 10, trust: 10, fund: 1000000 };
+  const good = { tech: 90, brand: 90, people: 90, trust: 90, fund: 1800000 };
+  const bad = { tech: 10, brand: 10, people: 10, trust: 10, fund: 200000 };
   assert.ok(evaluate(good).effect > 4 && evaluate(bad).effect < -4);
   const card = cardOf('SALE');
   assert.ok(play(card, good, 10000, () => 0).price > play(card, bad, 10000, () => 0).price);
@@ -54,4 +55,17 @@ test('기업 평가는 다섯 방면이고 주가에 반영된다', () => {
   const r = play(cardOf('LAYOFF'), DEFAULT_COMPANY, 10000, () => 0.95);
   assert.equal(r.company.people, 35);
   assert.equal(r.rate, Math.round((r.cardRate + r.evalRate) * 10) / 10);
+});
+test('임원은 회사 주식 10주를 받고, 시작 수익률은 0%다', () => {
+  const stock = { id: 'ST_001', ...SAMPLE_STOCKS.ST_001 };
+  assert.ok(Object.values(SAMPLE_STOCKS).every((s) => s.price === 5000));
+  const g = grantShares({ balance: 1000000, initialBalance: 1000000 }, stock);
+  assert.deepEqual(g, { holding: { qty: 10, invested: 50000 }, initialBalance: 1050000 });
+  const a = assetsOf({ balance: 1000000, initialBalance: g.initialBalance, portfolio: { ST_001: g.holding } }, { ST_001: stock });
+  assert.equal(a.profit, 0);
+  assert.equal(grantShares({ initialBalance: 0, portfolio: { ST_001: { qty: 3, invested: 900 } } }, stock).holding.qty, 13);
+});
+test('기본 자본금으로 모든 카드를 한 번은 고를 수 있다', () => {
+  assert.equal(DEFAULT_COMPANY.fund, 1000000);
+  CARDS.forEach((c) => assert.ok(c.cost <= DEFAULT_COMPANY.fund));
 });

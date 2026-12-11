@@ -6,17 +6,22 @@ export const DEFAULT_SETTINGS = {
   categories: ['IT/기술', '환경/에너지', '교육/문화', '기타'],
 };
 
-const sample = (name, category, price, desc) => ({ name, category, price, openPrice: price, desc });
+/** 새 종목의 기본 상장가 */
+export const DEFAULT_PRICE = 5000;
+/** 임원이 되면 받는 자기 회사 주식 수 */
+export const FOUNDER_SHARES = 10;
+
+const sample = (name, category, desc) => ({ name, category, price: DEFAULT_PRICE, openPrice: DEFAULT_PRICE, desc });
 export const SAMPLE_STOCKS = {
-  ST_001: sample('에코에너지', '환경/에너지', 5000, '친환경 신재생 에너지 및 스마트 그리드 솔루션 개발 스타트업'),
-  ST_002: sample('AI 테크랩', 'IT/기술', 12000, '인공지능 기반 맞춤형 데이터 분석 및 멀티모달 솔루션'),
-  ST_003: sample('스마트에듀', '교육/문화', 8000, '학생 맞춤형 게이미피케이션 인공지능 교육 플랫폼'),
-  ST_004: sample('퀀텀칩스', 'IT/기술', 25000, '차세대 양자 컴퓨팅 초고속 연산 반도체 소자 개발 전문기업'),
-  ST_005: sample('메디헬스 바이오', '기타', 15500, 'AI 분자 탐색 기술을 활용한 디지털 표적 신약 개발 스타트업'),
-  ST_006: sample('수소모빌리티', '환경/에너지', 9200, '고효율 수소 연료전지 및 도심 항공 모빌리티(UAM) 추진장치 개발'),
-  ST_007: sample('로봇옵틱스', 'IT/기술', 18000, '자율주행 및 산업용 협동로봇 고정밀 라이다 센서 및 비전 모듈'),
-  ST_008: sample('푸드테크 로보틱스', '기타', 6500, '스마트 키친 및 주방 조리 자동화 서비스 로봇 전문 제조업체'),
-  ST_009: sample('메타컬처', '교육/문화', 4200, '가상현실 기반 실감형 디지털 박물관 및 문화유산 체험관'),
+  ST_001: sample('에코에너지', '환경/에너지', '친환경 신재생 에너지 및 스마트 그리드 솔루션 개발 스타트업'),
+  ST_002: sample('AI 테크랩', 'IT/기술', '인공지능 기반 맞춤형 데이터 분석 및 멀티모달 솔루션'),
+  ST_003: sample('스마트에듀', '교육/문화', '학생 맞춤형 게이미피케이션 인공지능 교육 플랫폼'),
+  ST_004: sample('퀀텀칩스', 'IT/기술', '차세대 양자 컴퓨팅 초고속 연산 반도체 소자 개발 전문기업'),
+  ST_005: sample('메디헬스 바이오', '기타', 'AI 분자 탐색 기술을 활용한 디지털 표적 신약 개발 스타트업'),
+  ST_006: sample('수소모빌리티', '환경/에너지', '고효율 수소 연료전지 및 도심 항공 모빌리티(UAM) 추진장치 개발'),
+  ST_007: sample('로봇옵틱스', 'IT/기술', '자율주행 및 산업용 협동로봇 고정밀 라이다 센서 및 비전 모듈'),
+  ST_008: sample('푸드테크 로보틱스', '기타', '스마트 키친 및 주방 조리 자동화 서비스 로봇 전문 제조업체'),
+  ST_009: sample('메타컬처', '교육/문화', '가상현실 기반 실감형 디지털 박물관 및 문화유산 체험관'),
 };
 
 /** 거래 뒤의 새 주가. 1% + √수량 × 영향도, 최대 30%. 시작가의 20% 아래로는 내려가지 않는다. */
@@ -72,4 +77,11 @@ export function assetsOf(account, stocks) {
   const total = (account?.balance || 0) + stockValue;
   const start = account?.initialBalance || 0;
   return { held, stockValue, total, profit: total - start, rate: start ? ((total - start) / start) * 100 : 0 };
+}
+
+/** 임원에게 회사 주식을 준 뒤의 보유분과 시작 자산. 공짜로 받은 주식이 수익률로 잡히지 않게 시작 자산도 늘린다. */
+export function grantShares(account, stock) {
+  const had = account.portfolio?.[stock.id] || { qty: 0, invested: 0 };
+  const value = stock.price * FOUNDER_SHARES;
+  return { holding: { qty: had.qty + FOUNDER_SHARES, invested: had.invested + value }, initialBalance: account.initialBalance + value };
 }
