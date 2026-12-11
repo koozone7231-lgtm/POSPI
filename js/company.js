@@ -107,7 +107,8 @@ export function play(card, company, price, random = Math.random) {
   const next = { ...DEFAULT_COMPANY, ...company, fund: Math.max(0, company.fund + money) };
   Object.entries(card.fx[ok ? 0 : 1]).forEach(([k, v]) => { next[k] = limit(next[k] + v); });
   // 결정의 성패에 더해, 결정 뒤의 기업 평가가 주가에 반영된다.
-  const { effect } = evaluate(next);
+  const { effect, total: score } = evaluate(next);
+  next.total = score;
   const total = Math.round((rate + effect) * 10) / 10;
   return {
     ok,

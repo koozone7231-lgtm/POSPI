@@ -108,6 +108,4 @@ export const backend = {
   },
   newKey: key,
   onConnection: (cb) => { cb(true); return () => {}; },
-  setOnDisconnect: async () => {},
-  cancelOnDisconnect: async () => {},
 };

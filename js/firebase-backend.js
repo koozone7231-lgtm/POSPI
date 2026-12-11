@@ -5,7 +5,7 @@ import {
   connectAuthEmulator, setPersistence, browserLocalPersistence, browserSessionPersistence,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {
-  getDatabase, connectDatabaseEmulator, ref, onValue, query, limitToLast, orderByKey, update, push, serverTimestamp, onDisconnect,
+  getDatabase, connectDatabaseEmulator, ref, onValue, query, limitToLast, orderByKey, update, push, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-database.js';
 import { firebaseConfig, ALLOWED_DOMAIN, ROOT } from './config.js';
 
@@ -58,7 +58,4 @@ export const backend = {
   newKey: (path) => push(at(path)).key,
 
   onConnection: (cb) => onValue(ref(db, '.info/connected'), (s) => cb(s.val() === true)),
-
-  setOnDisconnect: (path, value) => onDisconnect(at(path)).set(value),
-  cancelOnDisconnect: (path) => onDisconnect(at(path)).cancel(),
 };

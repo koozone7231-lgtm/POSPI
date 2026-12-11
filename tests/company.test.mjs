@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ASPECTS, evaluate, scoresOf, CARDS, DEFAULT_COMPANY, cardOf, chanceOf, dayOf, offerOf, play, winnerOf } from '../js/company.js';
-import { SAMPLE_STOCKS, assetsOf, grantShares } from '../js/market.js';
+import { SAMPLE_STOCKS, assetsOf, grantShares, priceAfterTick } from '../js/market.js';
 
 test('오늘의 카드는 서로 다른 3장이고, 같은 날 같은 기업이면 항상 같다', () => {
   const seen = new Set();
@@ -68,4 +68,17 @@ test('임원은 회사 주식 10주를 받고, 시작 수익률은 0%다', () =>
 test('기본 자본금으로 모든 카드를 한 번은 고를 수 있다', () => {
   assert.equal(DEFAULT_COMPANY.fund, 1000000);
   CARDS.forEach((c) => assert.ok(c.cost <= DEFAULT_COMPANY.fund));
+});
+test('실시간 변동은 위아래로 고르고, 평가가 좋으면 조금 더 오른다', () => {
+  const mean = (total) => {
+    let sum = 0;
+    for (let i = 0; i < 20000; i += 1) {
+      const p = priceAfterTick({ price: 1000000, seed: 8928, ceo: { total } }, 1796945748199 + i * 10037);
+      assert.ok(Math.abs(p / 1000000 - 1) < 0.005);
+      sum += p / 1000000 - 1;
+    }
+    return sum / 20000;
+  };
+  assert.ok(Math.abs(mean(50)) < 0.0001);
+  assert.ok(mean(80) > 0.0003 && mean(20) < -0.0003);
 });

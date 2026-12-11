@@ -1,15 +1,15 @@
 import { ALLOWED_DOMAIN } from './config.js';
-import { DEFAULT_SETTINGS, quote, tradeChanges, changeRate, assetsOf } from './market.js';
+import { DEFAULT_SETTINGS, TICK_MS, priceAfterTick, quote, tradeChanges, changeRate, assetsOf } from './market.js';
 import { DEFAULT_COMPANY, ASPECTS, evaluate, cardOf, chanceOf, offerOf, dayOf, dayKey, dayLabel } from './company.js';
 import { $, $$, esc, won, num, signed, pct, tone, time, safeUrl, setHTML, icon, mark, toast, openDialog, priceChart, sparkline } from './ui.js';
-import { renderAdmin, refreshAdmin, adminAction, adminSubmit, adminChange, stopLive, settlePastDays } from './admin.js';
+import { renderAdmin, refreshAdmin, adminAction, adminSubmit, adminChange, settlePastDays } from './admin.js';
 
 const isDemo = new URLSearchParams(location.search).has('demo');
 const { backend } = await import(isDemo ? './demo-backend.js' : './firebase-backend.js');
 
 const emptyData = () => ({
   stocks: {}, history: {}, accounts: {}, profiles: {}, joinRequests: {}, nicknameRequests: {}, transactions: {}, news: {},
-  settings: structuredClone(DEFAULT_SETTINGS), board: {}, results: {}, votes: {}, votesLoaded: false,
+  settings: structuredClone(DEFAULT_SETTINGS), ticks: {}, ticksLoaded: false, board: {}, results: {}, votes: {}, votesLoaded: false,
   myNicknameRequest: null, settingsLoaded: false, stocksLoaded: false,
 });
 const freshSession = () => ({ admin: undefined, account: undefined, request: undefined, tab: 'market', category: 'ALL', card: null, dismissed: null });
@@ -27,7 +27,6 @@ let queued = false;
 
 /* ---------- 구독 ---------- */
 function stopData() {
-  stopLive();
   dataSubs.forEach((off) => off());
   dataSubs = [];
   historySubs.forEach((off) => off());
@@ -68,6 +67,7 @@ function startData() {
       run({ 'settings/market': DEFAULT_SETTINGS.market, 'settings/ceo': DEFAULT_SETTINGS.ceo, 'settings/categories': DEFAULT_SETTINGS.categories });
     }
   });
+  on('ticks', (v) => { state.ticks = v || {}; state.ticksLoaded = true; });
   on('accounts', (v) => { state.accounts = v || {}; });
   on('news', (v) => { state.news = v || {}; }, { limit: 30 });
   on('ceo/board', (v) => { state.board = v || {}; });
@@ -244,7 +244,13 @@ function go(tab) {
 /* ---------- 학생 화면 ---------- */
 const rateTag = (r) => `<span class="rate ${tone(r)}">${pct(r)}</span>`;
 const stockName = (sid) => state.stocks[sid]?.name || '상장 폐지 종목';
-const points = (s) => (state.history[s.id]?.length ? state.history[s.id] : [{ p: s.price, t: 0 }]);
+/** 그래프에 그릴 점. 기록은 1분 간격이라 마지막에 현재 주가를 붙인다. */
+const points = (s) => {
+  const list = state.history[s.id] || [];
+  const last = list.at(-1);
+  if (!last) return [{ p: s.price, t: 0 }];
+  return last.p === s.price ? list : [...list, { p: s.price, t: Math.max(last.t, state.ticks[s.id] || 0) }];
+};
 
 const assetSummary = (a) => `<section class="summary">
   <div class="lead"><span>총 자산</span><strong>${won(a.total)}</strong><em class="${tone(a.profit)}">${signed(a.profit)} (${pct(a.rate)})</em></div>
@@ -528,7 +534,7 @@ const ACTIONS = {
       }
     } finally { b.disabled = false; }
   },
-  async logout() { stopLive(); await backend.signOut(); },
+  logout: () => backend.signOut(),
   settings: openSettings,
   dismiss() { state.dismissed = state.settings.notice.at; refresh(); },
   'cancel-join': () => run({ [`joinRequests/${state.user.uid}`]: null }),
@@ -611,3 +617,43 @@ let shownDay = today();
 setInterval(() => {
   if (screen === 'main' && shownDay !== today()) { shownDay = today(); state.card = null; refresh(); }
 }, 15000);
+
+/* ---------- 실시간 변동 ----------
+ * 서버 프로그램이 없으므로 접속한 사람 중 한 명의 브라우저가 10초마다 주가를 움직인다.
+ * 방금 움직인 사람이 계속 맡고, 그 사람이 나가면 다른 사람이 몇 초 안에 이어받는다.
+ */
+const beat = { seen: 0, wait: 0, retryAt: 0, busy: false };
+const lastTick = () => Math.max(0, ...Object.values(state.ticks));
+const handOver = () => 1500 + Math.random() * 4000;
+
+async function pulse() {
+  const { live, status } = state.settings.market;
+  if (beat.busy || detail?.busy || screen !== 'main' || !state.online || !live || status !== 'open') return;
+  if (!state.ticksLoaded || !state.stocksLoaded || !state.settingsLoaded) return;
+  const now = backend.now();
+  const last = lastTick();
+  if (last !== beat.seen) { beat.seen = last; beat.wait = handOver(); }
+  if (now < last + TICK_MS + beat.wait || now < beat.retryAt) return;
+
+  const out = {};
+  Object.values(state.stocks).filter((s) => now - (state.ticks[s.id] || 0) >= TICK_MS - 500).forEach((s) => {
+    const before = state.ticks[s.id] || 0;
+    const price = priceAfterTick(s, before);
+    out[`ticks/${s.id}`] = backend.ts;
+    out[`stocks/${s.id}/price`] = price;
+    // 그래프 기록은 1분에 한 번만 남긴다.
+    if (Math.floor(now / 60000) !== Math.floor(before / 60000)) out[`history/${s.id}/${backend.newKey('history')}`] = { p: price, t: backend.ts };
+  });
+  if (!Object.keys(out).length) return;
+  beat.busy = true;
+  try {
+    await backend.update(out);
+    beat.seen = lastTick();
+    beat.wait = 0;
+  } catch {
+    // 같은 순간 거래가 체결됐거나 다른 사람이 먼저 움직였다.
+    beat.retryAt = backend.now() + handOver();
+  }
+  beat.busy = false;
+}
+setInterval(pulse, 1000);

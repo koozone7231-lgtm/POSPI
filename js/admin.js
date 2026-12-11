@@ -6,10 +6,7 @@ import { DEFAULT_COMPANY, ASPECTS, evaluate, offerOf, winnerOf, play, dayKey } f
 import { $, $$, esc, won, time, setHTML, icon, toast, ask, openDialog, safeUrl } from './ui.js';
 
 const SECTIONS = [['students', '학생'], ['stocks', '종목'], ['market', '시장 운영'], ['ceo', '경영 모드'], ['notice', '공지']];
-const LIVE_MS = 10000;
-const LIVE_RANGE = 0.004;
 let section = 'students';
-let liveTimer = null;
 
 const personName = (uid) => state.profiles[uid]?.name || state.accounts[uid]?.nickname || '알 수 없음';
 const idOf = (uid) => state.profiles[uid]?.studentId || '';
@@ -18,7 +15,10 @@ const options = (selected) => state.settings.categories.map((c) => `<option ${c 
 
 const SCORED = Object.keys(ASPECTS).filter((k) => k !== 'finance');
 const companyOf = (s) => ({ ...DEFAULT_COMPANY, ...s?.ceo });
-const companyFrom = (v) => Object.fromEntries(['fund', ...SCORED].map((k) => [k, Number(v[k])]));
+const companyFrom = (v) => {
+  const c = Object.fromEntries(['fund', ...SCORED].map((k) => [k, Number(v[k])]));
+  return { ...c, total: evaluate(c).total };
+};
 const stockFields = (s = {}) => `<div class="grid2">
   <label class="field"><span>기업명</span><input name="name" required maxlength="30" value="${esc(s.name)}"></label>
   <label class="field"><span>카테고리</span><select name="category">${options(s.category)}</select></label>
@@ -95,7 +95,7 @@ const SLOTS = {
     const m = state.settings.market;
     slot('market', `<h2>시장 상태</h2><div>
       <div class="row"><div><b>개장과 마감</b><p class="muted">마감하면 학생들이 거래할 수 없습니다.</p></div><div class="seg"><button data-admin="status" data-v="open" aria-selected="${m.status === 'open'}">개장</button><button data-admin="status" data-v="closed" aria-selected="${m.status !== 'open'}">마감</button></div></div>
-      <div class="row"><div><b>실시간 주가 변동</b><p class="muted">10초마다 모든 주가가 0.4% 안팎으로 움직이고, 평가가 좋은 기업일수록 조금 더 잘 오릅니다. ${m.live && !liveTimer ? '다른 기기에서 실행 중입니다.' : '켠 기기에서 이 페이지를 열어 두어야 합니다.'}</p></div><button class="btn ${m.live ? '' : 'primary'}" data-admin="live">${m.live ? '끄기' : '켜기'}</button></div></div>`);
+      <div class="row"><div><b>실시간 주가 변동</b><p class="muted">개장 중에 한 명이라도 접속해 있으면 10초마다 모든 주가가 0.4% 안팎으로 움직입니다. 평가가 좋은 기업일수록 조금 더 잘 오릅니다.</p></div><button class="btn ${m.live ? '' : 'primary'}" data-admin="live">${m.live ? '끄기' : '켜기'}</button></div></div>`);
   },
 
   ceo() {
@@ -142,7 +142,7 @@ const allPrices = (fn) => {
   return out;
 };
 const listStock = (out, id, s) => {
-  out[`stocks/${id}`] = s;
+  out[`stocks/${id}`] = { seed: 1000 + Math.floor(Math.random() * 90000), ...s };
   out[`history/${id}/${backend.newKey('history')}`] = { p: s.price, t: backend.ts };
 };
 
@@ -202,7 +202,7 @@ const DO = {
   async delist(b) {
     const s = state.stocks[b.dataset.sid];
     if (!await ask({ title: `${s.name} 종목을 상장 폐지할까요?`, message: '이 주식을 가진 학생은 보유분의 가치를 잃습니다. 되돌릴 수 없습니다.', ok: '상장 폐지', danger: true })) return;
-    const out = Object.fromEntries(['stocks', 'history', 'ceo/board'].map((k) => [`${k}/${s.id}`, null]));
+    const out = Object.fromEntries(['stocks', 'history', 'ticks', 'ceo/board'].map((k) => [`${k}/${s.id}`, null]));
     Object.entries(state.accounts).forEach(([uid, a]) => { if (a.portfolio?.[s.id]) out[`accounts/${uid}/portfolio/${s.id}`] = null; });
     await run(out, `${s.name} 종목을 상장 폐지했습니다.`);
   },
@@ -215,19 +215,7 @@ const DO = {
   },
 
   status: (b) => run({ 'settings/market/status': b.dataset.v }, b.dataset.v === 'open' ? '시장을 열었습니다.' : '시장을 마감했습니다.'),
-  async live() {
-    if (state.settings.market.live) {
-      clearInterval(liveTimer);
-      liveTimer = null;
-      await run({ 'settings/market/live': false }, '실시간 변동을 껐습니다.');
-      return;
-    }
-    await backend.setOnDisconnect('settings/market/live', false);
-    if (!await run({ 'settings/market/live': true }, '실시간 변동을 켰습니다.')) return;
-    clearInterval(liveTimer);
-    liveTimer = setInterval(tick, LIVE_MS);
-    refresh();
-  },
+  live: () => run({ 'settings/market/live': !state.settings.market.live }, state.settings.market.live ? '실시간 변동을 껐습니다.' : '실시간 변동을 켰습니다.'),
   async cleanup() {
     if (!await ask({ title: '주가 기록과 시장 소식을 삭제할까요?', message: '되돌릴 수 없습니다.', ok: '삭제', danger: true })) return;
     const out = { news: null, history: null };
@@ -389,18 +377,3 @@ const SUBMIT = {
   },
 };
 export const adminSubmit = (kind, v, form) => SUBMIT[kind]?.(v, form);
-
-/* 실시간 변동: 평가가 좋은 기업은 조금 더 자주 오른다. 켠 관리자의 브라우저가 실행한다. 연결이 끊기면 서버가 자동으로 끈다. */
-function tick() {
-  const m = state.settings.market;
-  if (!m.live) { clearInterval(liveTimer); liveTimer = null; refresh(); return; }
-  if (m.status !== 'open' || !state.online) return;
-  const move = (s) => Math.max(1, Math.round(s.price * (1 + (Math.random() * 2 - 1 + (evaluate(companyOf(s)).total - 50) / 250) * LIVE_RANGE)));
-  backend.update(allPrices(move)).catch(console.error);
-}
-export function stopLive() {
-  if (!liveTimer) return;
-  clearInterval(liveTimer);
-  liveTimer = null;
-  backend.update({ 'settings/market/live': false }).catch(() => {});
-}

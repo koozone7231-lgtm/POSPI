@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { ref, get, set, update, serverTimestamp } from 'firebase/database';
 import { dayOf, dayKey } from '../js/company.js';
-import { tradeChanges, SAMPLE_STOCKS, DEFAULT_SETTINGS } from '../js/market.js';
+import { priceAfterTick, tradeChanges, SAMPLE_STOCKS, DEFAULT_SETTINGS } from '../js/market.js';
 
 let env;
 const [host, port] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || '127.0.0.1:9100').split(':');
@@ -142,4 +142,43 @@ test('임원진과 자본금은 관리자만 바꾼다', async () => {
   await assertFails(set(ref(dbOf('s1'), 'pospi/ceo/board/ST_002/s1'), true));
   await assertFails(set(ref(dbOf('s1'), 'pospi/stocks/ST_001/ceo/fund'), 9e9));
   await assertSucceeds(set(ref(dbOf('teacher'), 'pospi/ceo/board/ST_002/s1'), true));
+});
+
+const tickOf = (sid, last, extra = {}) => {
+  const price = priceAfterTick({ ...SAMPLE_STOCKS[sid], ...extra }, last);
+  return { [`ticks/${sid}`]: ts, [`stocks/${sid}/price`]: price, [`history/${sid}/${newKey()}`]: { p: price, t: ts } };
+};
+test('접속한 가입자는 누구나 정해진 만큼만 주가를 움직인다', async () => {
+  await assertSucceeds(send({ ...tickOf('ST_001', 0), ...tickOf('ST_002', 0) }));
+  await assertFails(send(tickOf('ST_001', 0)));
+  for (let i = 0; i < 60; i += 1) {
+    const last = Date.now() - 10000 - i * 1237;
+    const extra = { price: 37 + i * 811, ceo: { total: (i * 7) % 101 } };
+    await adminSet('stocks/ST_001', { ...SAMPLE_STOCKS.ST_001, ...extra });
+    await adminSet('ticks/ST_001', last);
+    await assertSucceeds(send(tickOf('ST_001', last, extra)));
+  }
+});
+test('실시간 변동으로 주가를 조작할 수 없다', async () => {
+  const last = Date.now() - 20000;
+  await adminSet('ticks/ST_001', last);
+  const good = tickOf('ST_001', last);
+  const { price } = { price: good['stocks/ST_001/price'] };
+  await assertFails(send({ ...good, 'stocks/ST_001/price': price + 1 }));
+  await assertFails(send({ ...good, 'stocks/ST_001/price': price - 1 }));
+  await assertFails(send({ 'ticks/ST_001': ts }));
+  await assertFails(send({ 'stocks/ST_001/price': price }));
+  await assertFails(send({ ...good, 'ticks/ST_001': Date.now() - 1000 }));
+  await assertFails(send({ 'ticks/ST_001': null }));
+  await assertFails(send({ ...good, 'stocks/ST_002/price': 5010 }));
+  await assertFails(send({ ...good, 'stocks/ST_001/seed': 5 }));
+  await assertFails(update(ref(dbOf('outsider'), 'pospi'), good));
+  await adminSet('settings/market/status', 'closed');
+  await assertFails(send(good));
+  await adminSet('settings/market/status', 'open');
+  await adminSet('settings/market/live', false);
+  await assertFails(send(good));
+  await adminSet('settings/market/live', true);
+  await assertSucceeds(send(good));
+  await assertSucceeds(send({ 'ticks/ST_001': null }, 'teacher'));
 });

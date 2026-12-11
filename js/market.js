@@ -1,7 +1,7 @@
 // 거래·주가 계산 (순수 함수). 공식의 허용 범위는 database.rules.json 에서도 서버가 다시 검사한다.
 
 export const DEFAULT_SETTINGS = {
-  market: { status: 'open', sellFeePercent: 0, tradeImpact: 0.4, live: false },
+  market: { status: 'open', sellFeePercent: 0, tradeImpact: 0.4, live: true },
   ceo: { enabled: false },
   categories: ['IT/기술', '환경/에너지', '교육/문화', '기타'],
 };
@@ -11,7 +11,8 @@ export const DEFAULT_PRICE = 5000;
 /** 임원이 되면 받는 자기 회사 주식 수 */
 export const FOUNDER_SHARES = 10;
 
-const sample = (name, category, desc) => ({ name, category, price: DEFAULT_PRICE, openPrice: DEFAULT_PRICE, desc });
+let samples = 0;
+const sample = (name, category, desc) => ({ seed: 1009 + 7919 * ++samples, name, category, price: DEFAULT_PRICE, openPrice: DEFAULT_PRICE, desc });
 export const SAMPLE_STOCKS = {
   ST_001: sample('에코에너지', '환경/에너지', '친환경 신재생 에너지 및 스마트 그리드 솔루션 개발 스타트업'),
   ST_002: sample('AI 테크랩', 'IT/기술', '인공지능 기반 맞춤형 데이터 분석 및 멀티모달 솔루션'),
@@ -23,6 +24,18 @@ export const SAMPLE_STOCKS = {
   ST_008: sample('푸드테크 로보틱스', '기타', '스마트 키친 및 주방 조리 자동화 서비스 로봇 전문 제조업체'),
   ST_009: sample('메타컬처', '교육/문화', '가상현실 기반 실감형 디지털 박물관 및 문화유산 체험관'),
 };
+
+/** 실시간 변동 간격 */
+export const TICK_MS = 10000;
+/**
+ * 실시간 변동 뒤의 새 주가. 최대 약 0.4%, 평가가 좋은 기업은 조금 더 자주 오른다.
+ * 접속한 사람의 브라우저가 계산하므로, 원하는 값을 고를 수 없게 직전 변동 시각(last)으로만 정한다.
+ * database.rules.json 의 ticks 규칙이 같은 식으로 검사한다. 한쪽을 고치면 다른 쪽도 고쳐야 한다.
+ */
+export function priceAfterTick(stock, last) {
+  const random = (((last || 1) % 99991) * (stock.seed || 1009)) % 797;
+  return Math.round(stock.price * (1 + (random - 398 + ((stock.ceo?.total ?? 50) - 50) * 1.6) / 100000));
+}
 
 /** 거래 뒤의 새 주가. 1% + √수량 × 영향도, 최대 30%. 시작가의 20% 아래로는 내려가지 않는다. */
 export function priceAfterTrade(stock, type, qty, impactPercent) {
